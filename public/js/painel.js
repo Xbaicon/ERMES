@@ -134,12 +134,12 @@ import { setupOrderChat } from "./order-chat.js";
       loadProducts(canAdminister),
       ...(canAdminister ? [loadCouriers(), loadFreightConfig(), loadCompanyUsers()] : []),
       setupCompanyDrafts({ api, money, escapeHtml, showMessage }),
-      setupDeliveryPanel({ role: "company", api, escapeHtml, showMessage, money }),
+      setupDeliveryPanel({ role: "company", user, api, escapeHtml, showMessage, money }),
       setupOrderChat({ role: "company", api, escapeHtml, showMessage }),
     ]).catch(console.error);
   }
 
-  async function setupCourier() {
+  async function setupCourier(user) {
     document.querySelector("[data-courier-panel]").hidden = false;
     const button = document.querySelector("[data-availability-toggle]");
     const title = document.querySelector("[data-availability-title]");
@@ -156,7 +156,7 @@ import { setupOrderChat } from "./order-chat.js";
       render();
       document.dispatchEvent(new CustomEvent("ermes:delivery-changed"));
     });
-    await setupDeliveryPanel({ role: "courier", api, escapeHtml, showMessage, money });
+    await setupDeliveryPanel({ role: "courier", user, api, escapeHtml, showMessage, money });
   }
 
   async function setupDefaultAddress() {
@@ -219,7 +219,7 @@ import { setupOrderChat } from "./order-chat.js";
       setupClientCatalog(dependencies),
       setupClientDrafts(dependencies),
       setupClientPayments(dependencies),
-      setupDeliveryPanel({ role: "client", api, escapeHtml, showMessage, money }),
+      setupDeliveryPanel({ role: "client", user, api, escapeHtml, showMessage, money }),
       setupOrderChat({ role: "client", api, escapeHtml, showMessage }),
     ]);
   }
@@ -240,11 +240,12 @@ import { setupOrderChat } from "./order-chat.js";
     document.querySelector("[data-dashboard-title]").textContent = copy[1];
     document.querySelector("[data-dashboard-description]").textContent = copy[2];
     if (user.role === "company") await setupCompany(user);
-    if (user.role === "courier") await setupCourier();
+    if (user.role === "courier") await setupCourier(user);
     if (user.role === "client") await setupClient(user);
   }
 
   document.querySelector("[data-logout]").addEventListener("click", async () => {
+    document.dispatchEvent(new Event("ermes:logout"));
     await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
     window.location.replace("login.html");
   });

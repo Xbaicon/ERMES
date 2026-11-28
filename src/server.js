@@ -660,7 +660,8 @@ async function api(request, response, url) {
   if (request.method === "POST" && courierPositionMatch) {
     const user = requireUser(request, ["courier"]);
     const result = recordTrackingPosition(parseDeliveryId(courierPositionMatch[1]),
-      user.id, user.companyId, await readJson(request), () => sessionUser(request));
+      user.id, user.companyId, await readJson(request), () => sessionUser(request),
+      request.headers["x-ermes-tracking-period"]);
     return json(response, result.duplicate ? 200 : 201, result);
   }
   if (request.method === "GET" && pathname === "/api/courier/financial-entries") {

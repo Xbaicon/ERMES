@@ -1165,8 +1165,7 @@ regra 50/50 já documentada.
 
 Todas as rotas abaixo usam a sessão `ermes_session`, respondem com
 `Cache-Control: no-store` e recebem um identificador positivo de Entrega.
-Captura automática, solicitação de permissão e polling da interface pertencem
-ao incremento 2.
+O painel consulta o estado ou histórico da Entrega selecionada por polling HTTP.
 
 | Método | Rota | Acesso | Resposta |
 | --- | --- | --- | --- |
@@ -1191,8 +1190,12 @@ não negativo. Latitude e longitude devem ser números finitos dentro de
 `[-90,90]` e `[-180,180]`. `capturedAt` usa UTC ISO 8601 com milissegundos,
 é preservado sem correção e não pode anteceder o período atual nem superar o
 horário do servidor em mais de 30 segundos. O servidor grava `receivedAt`.
-Posições atrasadas só entram se o mesmo período ainda estiver ativo e o
-motoboy continuar atribuído no recebimento. Repetição não altera `receivedAt`.
+O painel envia o cabeçalho `X-ERMES-Tracking-Period` com o `activePeriodId`
+consultado antes da captura. Se fornecido, seu valor deve coincidir com o ID
+do período ativo na transação. Uma divergência retorna `409` sem gravar a
+posição. O cabeçalho é opcional para clientes anteriores e o JSON acima
+continua válido. A captura precisa pertencer ao período ativo e o motoboy
+precisa continuar atribuído no recebimento. Repetição não altera `receivedAt`.
 A sessão é revalidada dentro da transação de gravação, inclusive para leituras
 duplicadas; expiração ou logout durante o envio do corpo impedem a operação.
 
@@ -1209,7 +1212,8 @@ Um novo período sem leitura própria fica `unavailable`, preservando a última
 posição do período anterior apenas como contexto histórico.
 Não há expiração automática do histórico.
 
-Falhas de autenticação retornam `401`; papel inadequado, `403`; Entrega de
-outro participante ou motoboy anterior, `404`; payload e captura inválidos,
-`400`; período pausado ou encerrado para o motoboy ainda atribuído, `409`.
+Falhas de autenticação retornam `401`. Papel inadequado retorna `403`.
+Entrega de outro participante ou inacessível após o encerramento retorna
+`404`. Payload ou captura inválidos retornam `400`. O POST retorna `409`
+quando inexiste período ativo ou o período informado diverge do atual.
 Ausência de localização nunca bloqueia as operações existentes da Entrega.
