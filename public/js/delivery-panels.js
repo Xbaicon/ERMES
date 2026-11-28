@@ -1,4 +1,7 @@
+import { mountDeliveryTracking } from "./delivery-tracking-view.js";
+
 const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const terminalStatuses = new Set(["completed", "cancelled", "returned"]);
 
 export function formatMoney(cents) {
   const amount = Number(cents);
@@ -132,19 +135,34 @@ function actions(role, delivery, courierCanAccept) {
   return html;
 }
 
-export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
+export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMessage,
   money = formatMoney }) {
   const panel = document.querySelector(`[data-delivery-panel="${role}"]`);
   if (!panel) return;
   panel.hidden = false;
   const list = panel.querySelector("[data-delivery-list]");
   const detail = panel.querySelector("[data-delivery-detail]");
+  const card = panel.querySelector("[data-delivery-card]");
+  const trackingRoot = panel.querySelector("[data-delivery-tracking]");
+  const tracking = user && trackingRoot && mountDeliveryTracking({ role, user, api, root: trackingRoot });
   const message = panel.querySelector("[data-delivery-message]");
   const reload = panel.querySelector("[data-delivery-reload]");
   const courierFinancial = panel.querySelector("[data-courier-financial]");
   let deliveries = [];
   let selected = null;
   let courierCanAccept = false;
+  let currentDeliveryId = null;
+  let selectionVersion = 0;
+  let loadVersion = 0;
+  let opening = false;
+  let operating = false;
+
+  function syncTracking(accepted = false) {
+    if (!tracking) return;
+    const eligible = selected && (role === "company" || !terminalStatuses.has(selected.status))
+      && (role !== "courier" || selected.id === currentDeliveryId);
+    tracking.select(eligible && !operating ? selected.id : null, { accepted });
+  }
 
   const renderList = () => {
     list.innerHTML = deliveries.length ? deliveries.map((delivery) => `
@@ -153,7 +171,9 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
         <small>${escapeHtml(labels[delivery.status] || delivery.status)}</small>
       </button>`).join("") : '<p class="empty-copy">Nenhuma entrega para acompanhar.</p>';
   };
-  const renderDetail = () => {
+  const renderDetail = (accepted = false) => {
+    if (card) card.hidden = !selected;
+    syncTracking(accepted);
     if (!selected) { detail.hidden = true; return; }
     detail.hidden = false;
     const events = selected.events || [];
@@ -180,6 +200,8 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
 
   async function load() {
     message.hidden = true;
+    const version = ++loadVersion;
+    const selection = selectionVersion;
     if (role === "courier") {
       const [available, current, availability, earnings] = await Promise.all([
         api("/api/courier/deliveries/available"), api("/api/courier/deliveries/current"),
@@ -188,6 +210,7 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
           entries: [], totalReceivedCents: 0, unavailableMessage: error.message,
         })),
       ]);
+      if (version !== loadVersion) return;
       if (courierFinancial) {
         const financialEntries = Array.isArray(earnings?.entries) ? earnings.entries : [];
         courierFinancial.innerHTML = `<h3>Remunerações registradas</h3>
@@ -196,24 +219,52 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
     ? `<p class="empty-copy">Informações financeiras indisponíveis: ${escapeHtml(earnings.unavailableMessage)}</p>`
     : financialEntries.length ? `<ul>${financialEntries.map((entry) => `<li>Entrega #${entry.deliveryId}: <strong>${money(entry.amountCents)}</strong><small>${escapeHtml(entry.occurredAt)}</small></li>`).join("")}</ul>` : '<p class="empty-copy">Nenhuma remuneração registrada.</p>'}`;
       }
+      currentDeliveryId = current.delivery?.id ?? null;
       courierCanAccept = availability.isOnline && current.delivery === null;
       deliveries = [...(current.delivery ? [current.delivery] : []), ...available.deliveries];
-      if (selected) selected = deliveries.find(({ id }) => id === selected.id) || current.delivery || null;
+      if (!opening && selection === selectionVersion) {
+        selected = deliveries.find(({ id }) => id === selected?.id) || current.delivery || null;
+      }
     } else {
-      ({ deliveries } = await api(`/api/${role}/deliveries`));
-      if (selected) selected = deliveries.find(({ id }) => id === selected.id) || null;
+      const result = await api(`/api/${role}/deliveries`);
+      if (version !== loadVersion) return;
+      deliveries = result.deliveries;
+      if (selected && !opening && selection === selectionVersion) {
+        selected = deliveries.find(({ id }) => id === selected.id) || null;
+      }
     }
     renderList();
-    if (selected) await open(selected.id);
+    if (opening || selection !== selectionVersion) return;
+    // Drop geographic access as soon as the updated list confirms a terminal state.
+    syncTracking();
+    if (selected) await open(selected.id, { refresh: true });
     else renderDetail();
   }
 
-  async function open(id) {
-    if (role === "courier") {
-      const { delivery } = await api("/api/courier/deliveries/current");
-      selected = delivery?.id === id ? delivery : deliveries.find((item) => item.id === id) || null;
-    } else ({ delivery: selected } = await api(`/api/${role}/deliveries/${id}`));
-    renderDetail();
+  async function open(id, { refresh = false } = {}) {
+    const version = ++selectionVersion;
+    opening = true;
+    if (!refresh) {
+      selected = null;
+      renderDetail();
+    }
+    try {
+      const { delivery } = await api(role === "courier" ? "/api/courier/deliveries/current" : `/api/${role}/deliveries/${id}`);
+      if (version !== selectionVersion) return;
+      if (role === "courier") currentDeliveryId = delivery?.id ?? null;
+      selected = role === "courier" && delivery?.id !== id
+        ? deliveries.find((item) => item.id === id) || null : delivery;
+      renderDetail();
+    } catch (error) {
+      if (version !== selectionVersion) return;
+      if ([401, 403, 404].includes(error.status)) {
+        selected = null;
+        renderDetail();
+      }
+      throw error;
+    } finally {
+      if (version === selectionVersion) opening = false;
+    }
   }
 
   list.addEventListener("click", (event) => {
@@ -262,7 +313,7 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
 
   detail.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-delivery-action]");
-    if (!button || !selected) return;
+    if (!button || !selected || operating) return;
     const action = button.dataset.deliveryAction;
     const prefixes = { client: "/api/client", company: "/api/company", courier: "/api/courier" };
     let body = {};
@@ -281,15 +332,24 @@ export async function setupDeliveryPanel({ role, api, escapeHtml, showMessage,
         await openAdjustmentEditor(selected.id);
         return;
       }
+      const deliveryId = selected.id;
+      operating = true;
+      syncTracking();
       const endpoint = action.startsWith("adjustment-")
         ? `adjustment/${selected.adjustment.id}/${action.slice("adjustment-".length)}` : action;
-      const result = await api(`${prefixes[role]}/deliveries/${selected.id}/${endpoint}`, {
+      const result = await api(`${prefixes[role]}/deliveries/${deliveryId}/${endpoint}`, {
         method: "POST", body: JSON.stringify(body),
       });
-      selected = result.delivery ?? selected;
+      operating = false;
+      if (selected?.id === deliveryId) {
+        selected = result.delivery ?? selected;
+        if (action === "accept") currentDeliveryId = deliveryId;
+        renderDetail(action === "accept");
+      }
       await load();
       showMessage(message, action === "confirm" ? "Entrega finalizada." : "Operação registrada.", "success");
     } catch (error) {
+      operating = false;
       await load().catch(() => {});
       showMessage(message, error.message);
     } finally {

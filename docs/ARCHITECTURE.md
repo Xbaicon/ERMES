@@ -36,10 +36,47 @@ encerramento definitivo, o cliente e o motoboy perdem acesso geográfico; a
 empresa da Entrega mantém consulta. As APIs usam HTTP e `Cache-Control:
 no-store`. `deliveries.last_location_json` é legado sem uso como fonte.
 
-Captura automática, polling no navegador, estados visuais e mapa ficam para o
-incremento 2. SQLite continua sendo a persistência deste incremento; o arquivo
-local não constitui arquitetura de banco persistente para funções efêmeras da
-Vercel. As seções abaixo registram a arquitetura histórica anterior.
+SQLite continua sendo a persistência da 0.3. O arquivo local exige armazenamento
+persistente entre execuções.
+
+## Incremento 2 da Baseline 0.3: rastreamento no painel
+
+O painel da Entrega coordena a consulta HTTP com a seleção, a sessão e o ciclo
+da página. `public/js/delivery-tracking.js` usa um laço de polling de cinco
+segundos por seleção. O motoboy tenta obter uma posição imediatamente ao
+entrar em um período autorizado e repete a tentativa em cerca de 30 segundos.
+Cada tentativa usa um `watchPosition` cancelável e é encerrada após a primeira
+leitura, erro ou timeout. A coleta funciona em primeiro plano em contexto
+seguro (HTTPS ou loopback). O navegador controla a permissão. O aceite tenta
+iniciar a coleta, e a interface oferece ativação explícita se for necessário
+solicitar a permissão novamente. A indisponibilidade da localização não altera
+as ações operacionais.
+
+Cada mudança de seleção ou período cancela as operações geográficas
+anteriores. O POST vincula a captura ao período observado com
+`X-ERMES-Tracking-Period`, validado na transação SQLite. Ao voltar ao primeiro
+plano ou reconectar, o painel consulta a sessão e o estado autorizado antes de
+retomar. Logout, respostas de revogação e saída da interface removem os dados
+geográficos exibidos. O histórico no navegador existe apenas em memória.
+Cliente e empresa exibem os estados do backend, o horário e a última posição
+disponível. Após o encerramento definitivo, só a empresa responsável pode
+consultar o histórico.
+
+`public/js/tracking-map.js` usa Leaflet 1.9.4, distribuído localmente em
+`public/vendor/leaflet/` sob licença BSD-2-Clause. A geometria usa posições
+registradas. Cada período tem um estilo de traçado e uma entrada no histórico.
+Há quebras de linha entre períodos e entre capturas separadas por pelo menos
+120 segundos, a mesma janela de atualidade usada pelo backend. A posição e o
+resumo por período continuam disponíveis em texto se os tiles ou o mapa falharem.
+
+O provedor padrão de tiles HTTPS é OpenStreetMap, com atribuição visível.
+Para trocar de provedor, configure as metatags `ermes-map-tile-url` (modelo
+`{z}/{x}/{y}`) e `ermes-map-tile-attribution` (texto) no documento
+`public/pages/painel.html`. Uma URL vazia desabilita os tiles e mantém o
+desenho do percurso. Selecione um serviço adequado ao volume e à política de
+privacidade da implantação. O navegador solicita tiles da área exibida, o que
+pode informar ao provedor a área aproximada do mapa. A API de Entregas e seus
+dados permanecem no ERMES.
 
 ## Estado da transição
 
@@ -69,7 +106,7 @@ Esta arquitetura é uma escolha técnica provisória. Ela não altera as decisõ
 | Segurança inicial | `scrypt`, tokens aleatórios e cookies `HttpOnly` | Hash de senha e sessões locais |
 | Testes | `node:test` | Regras puras e validações automatizadas |
 
-Não há dependências npm externas nesta etapa.
+O aplicativo não requer dependências npm. O mapa usa a cópia local do Leaflet.
 
 ## Decisões estruturais
 

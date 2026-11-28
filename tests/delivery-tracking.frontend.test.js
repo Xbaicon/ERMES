@@ -1,0 +1,375 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createDeliveryTracking } from "../public/js/delivery-tracking.js";
+import { createTrackingView, trackingLabels } from "../public/js/delivery-tracking-view.js";
+import { configuredTiles, createTrackingMap, defaultTiles, periodSegments } from "../public/js/tracking-map.js";
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const fail = (status) => Object.assign(new Error("request failed"), { status });
+const fix = (timestamp, accuracy = 5) => ({ timestamp, coords: { latitude: -23, longitude: -46, accuracy } });
+
+function fixture(role = "courier", initialPermission = "granted") {
+  let now = Date.parse("2026-11-28T12:00:00.000Z");
+  let sequence = 0;
+  const timers = new Map();
+  const watches = new Map();
+  const callbacks = [];
+  const calls = [];
+  const display = {};
+  const permission = Object.assign(new EventTarget(), { state: initialPermission });
+  const clock = {
+    setTimeout(listener, delay) { timers.set(++sequence, { listener, due: now + delay }); return sequence; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const tick = async (duration = 5_000) => {
+    const end = now + duration;
+    await flush();
+    while (true) {
+      const next = [...timers].filter(([, timer]) => timer.due <= end).sort((a, b) => a[1].due - b[1].due)[0];
+      if (!next) break;
+      const [id, timer] = next;
+      now = timer.due;
+      timers.delete(id);
+      timer.listener();
+      await flush();
+    }
+    now = end;
+  };
+  const scenario = {
+    user: { id: 1, role },
+    tracking: { state: "unavailable", activePeriodId: 41 },
+    read: () => ({ tracking: scenario.tracking }),
+    post: () => ({}),
+    calls, display, watches, callbacks, timers, tick,
+    now: () => now,
+    changePermission(state) {
+      permission.state = state;
+      permission.dispatchEvent(new Event("change"));
+    },
+  };
+  scenario.controller = createDeliveryTracking({
+    role, userId: 1, clock, now: scenario.now,
+    permissions: initialPermission === null ? undefined : { query: async () => permission },
+    geolocation: {
+      watchPosition(success, error, options) {
+        const id = ++sequence;
+        callbacks.push({ success, error, options });
+        watches.set(id, callbacks.at(-1));
+        return id;
+      },
+      clearWatch(id) { watches.delete(id); },
+    },
+    view: {
+      clear() { for (const key of Object.keys(display)) delete display[key]; },
+      notice(value) { display.notice = value; },
+      feedback(value, button) { Object.assign(display, { feedback: value, button }); },
+      courier(state) { display.state = state; },
+      participant(snapshot) { display.snapshot = snapshot; },
+    },
+    async api(path, options) {
+      calls.push({ path, ...options });
+      if (path === "/api/auth/me") return { user: scenario.user };
+      if (options.method === "POST") return scenario.post(path, options);
+      return scenario.read(path, options);
+    },
+  });
+  scenario.posts = () => calls.filter(({ method }) => method === "POST");
+  return scenario;
+}
+
+test("aceite permite a primeira solicitação; capturas únicas e periódicas enviam o período e o horário real", async () => {
+  const s = fixture("courier", "prompt");
+  s.controller.select(7, { accepted: true });
+  await flush();
+  assert.equal(s.watches.size, 1);
+  s.changePermission("granted");
+  s.controller.select(7);
+  await s.tick(10_000);
+  assert.equal(s.callbacks.length, 1);
+  const when = s.now() - 1_000;
+  s.callbacks[0].success(fix(when));
+  await flush();
+  assert.deepEqual(JSON.parse(s.posts()[0].body), {
+    latitude: -23, longitude: -46, capturedAt: new Date(when).toISOString(), accuracyMeters: 5,
+  });
+  assert.equal(s.posts()[0].headers["X-ERMES-Tracking-Period"], "41");
+  assert.equal(s.watches.size, 0);
+  await s.tick(19_999);
+  assert.equal(s.callbacks.length, 1);
+  await s.tick(1);
+  assert.equal(s.callbacks.length, 2);
+  s.callbacks[1].success(fix(s.now(), NaN));
+  await flush();
+  assert.equal(Object.hasOwn(JSON.parse(s.posts()[1].body), "accuracyMeters"), false);
+  assert.equal(s.timers.size, 1);
+  s.controller.dispose();
+  assert.equal(s.timers.size, 0);
+});
+
+test("permissão negada evita novos pedidos; revogação descarta a captura e nova concessão retoma", async () => {
+  const s = fixture("courier", "prompt");
+  s.controller.select(7, { accepted: true });
+  await flush();
+  s.callbacks[0].error({ code: 1 });
+  s.changePermission("denied");
+  await s.tick(90_000);
+  assert.equal(s.callbacks.length, 1);
+  assert.match(s.display.feedback, /negada ou revogada/);
+  s.changePermission("granted");
+  await flush();
+  assert.equal(s.callbacks.length, 2);
+  s.changePermission("prompt");
+  await s.tick(30_000);
+  s.callbacks[1].success(fix(s.now()));
+  assert.equal(s.posts().length, 0);
+  assert.equal(s.callbacks.length, 2);
+  assert.equal(s.display.button, true);
+  s.controller.enableLocation();
+  await flush();
+  assert.equal(s.callbacks.length, 3);
+  s.controller.dispose();
+});
+
+test("sem Permissions API, negada aguarda ação explícita", async () => {
+  const s = fixture("courier", null);
+  s.controller.select(7, { accepted: true });
+  await flush();
+  s.callbacks[0].error({ code: 1 });
+  await s.tick(45_000);
+  assert.equal(s.callbacks.length, 1);
+  assert.equal(s.display.button, true);
+  s.controller.enableLocation();
+  await flush();
+  assert.equal(s.callbacks.length, 2);
+  s.controller.dispose();
+});
+
+test("pausa, troca de período e perda de atribuição invalidam capturas e envios", async () => {
+  const s = fixture();
+  s.controller.select(7);
+  await flush();
+  s.tracking = { state: "paused", activePeriodId: null };
+  await s.tick();
+  assert.equal(s.display.state, "paused");
+  assert.equal(s.watches.size, 0);
+  s.callbacks[0].success(fix(s.now()));
+  await flush();
+  assert.equal(s.posts().length, 0);
+  s.tracking = { state: "unavailable", activePeriodId: 42 };
+  await s.tick();
+  assert.equal(s.callbacks.length, 2);
+  s.callbacks[1].success(fix(s.now()));
+  let completePost;
+  s.post = () => new Promise((resolve) => { completePost = resolve; });
+  await flush();
+  assert.equal(s.posts()[0].headers["X-ERMES-Tracking-Period"], "42");
+  s.tracking = { state: "unavailable", activePeriodId: 43 };
+  await s.tick();
+  assert.equal(s.posts()[0].signal.aborted, true);
+  assert.equal(s.watches.size, 1);
+  s.read = () => { throw fail(404); };
+  await s.tick();
+  assert.equal(s.watches.size, 0);
+  completePost();
+  await flush();
+  s.callbacks[2].success(fix(s.now()));
+  assert.equal(s.posts().length, 1);
+  assert.equal(s.timers.size, 0);
+  assert.match(s.display.notice, /indisponível/);
+  s.controller.dispose();
+});
+
+test("timeout, ausência de sinal e perda de rede permitem tentar novamente", async () => {
+  const s = fixture();
+  s.controller.select(7);
+  await s.tick(15_000);
+  assert.equal(s.watches.size, 0);
+  assert.match(s.display.feedback, /demorou/);
+  await s.tick(15_000);
+  s.callbacks[1].error({ code: 2 });
+  await flush();
+  assert.match(s.display.feedback, /não conseguiu/);
+  s.read = () => { throw new TypeError("Network error"); };
+  await s.tick();
+  assert.match(s.display.notice, /reconectar/);
+  assert.equal(s.posts().length, 0);
+  s.read = () => ({ tracking: s.tracking });
+  s.post = () => { throw new TypeError("Network error"); };
+  await s.tick();
+  s.callbacks[2].success(fix(s.now()));
+  await flush();
+  assert.match(s.display.feedback, /Envio da posição indisponível/);
+  s.controller.suspend({ offline: true });
+  assert.match(s.display.notice, /Sem conexão/);
+  assert.equal(s.timers.size, 0);
+  s.controller.resume();
+  await flush();
+  assert.equal(s.calls.at(-2).path, "/api/auth/me");
+  assert.equal(s.watches.size, 1);
+  s.controller.dispose();
+});
+
+test("retorno ao primeiro plano revalida sessão e não aceita callback anterior", async () => {
+  const s = fixture();
+  s.controller.select(7);
+  await flush();
+  s.controller.suspend();
+  s.user = { id: 2, role: "courier" };
+  s.controller.resume();
+  s.callbacks[0].success(fix(s.now()));
+  await flush();
+  assert.equal(s.calls.at(-1).path, "/api/auth/me");
+  assert.equal(s.callbacks.length, 1);
+  assert.equal(s.posts().length, 0);
+  assert.equal(s.timers.size, 0);
+  s.controller.dispose();
+});
+
+test("polling descarta resposta atrasada na troca de Entrega, revogação e logout", async () => {
+  const s = fixture("client");
+  let completeFirst;
+  s.read = (path) => path.includes("/7/") ? new Promise((resolve) => { completeFirst = resolve; })
+    : { tracking: { deliveryId: 8, state: "paused" } };
+  s.controller.select(7);
+  await flush();
+  const oldRequest = s.calls.at(-1);
+  s.controller.select(8);
+  await flush();
+  assert.equal(oldRequest.signal.aborted, true);
+  assert.equal(s.display.snapshot.deliveryId, 8);
+  s.read = () => { throw fail(404); };
+  await s.tick();
+  assert.equal(s.display.snapshot, undefined);
+  assert.equal(s.timers.size, 0);
+  completeFirst({ tracking: { deliveryId: 7, state: "updated" } });
+  await flush();
+  assert.equal(s.display.snapshot, undefined);
+  let completeLast;
+  s.read = () => new Promise((resolve) => { completeLast = resolve; });
+  s.controller.select(9);
+  await flush();
+  s.controller.dispose();
+  completeLast({ tracking: { deliveryId: 9 } });
+  await flush();
+  assert.deepEqual(s.display, {});
+});
+
+function trackingDOM() {
+  const document = { createElement: () => node() };
+  function node() {
+    return {
+      textContent: "", hidden: false, style: {}, dataset: {}, children: [], ownerDocument: document,
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+    };
+  }
+  const nodes = Object.fromEntries(["status", "notice", "latest", "history", "map", "map-message"].map((name) => [name, node()]));
+  const list = node();
+  nodes.history.querySelector = () => list;
+  const root = { ...node(), querySelector: (selector) => nodes[selector.slice(15, -1)] };
+  return { root, nodes, list };
+}
+
+const timedPosition = (minute, longitude, periodId = 41) => ({
+  id: minute, capturedAt: new Date(Date.UTC(2026, 10, 28, 12, minute)).toISOString(),
+  latitude: -23, longitude, periodId,
+});
+
+test("polling da empresa apresenta os cinco estados e preserva a última posição conhecida", async () => {
+  const s = fixture("company");
+  const { root, nodes, list } = trackingDOM();
+  const view = createTrackingView(root, "company");
+  const controller = createDeliveryTracking({
+    role: "company", userId: 1, api: async (path) => path.endsWith("/me")
+      ? { user: s.user } : { tracking: s.tracking },
+    view, clock: {
+      setTimeout(listener) { s.timers.set(1, { listener, due: s.now() + 5_000 }); return 1; },
+      clearTimeout(id) { s.timers.delete(id); },
+    },
+  });
+  const position = timedPosition(0, -46);
+  const periods = [{ id: 41, courierId: 2, courierName: "<Motoboy>", startedAt: position.capturedAt,
+    endedAt: null, positions: [position] }];
+  const states = ["unavailable", "updated", "stale", "paused", "ended"];
+  s.tracking = { state: states[0], latestPosition: null, periods: [] };
+  controller.select(7);
+  await flush();
+  assert.equal(nodes.status.textContent, trackingLabels.unavailable);
+  assert.match(nodes.latest.textContent, /Nenhuma posição/);
+  for (const state of states.slice(1)) {
+    s.tracking = { state, latestPosition: position, periods };
+    const { listener } = s.timers.get(1);
+    s.timers.delete(1);
+    await listener();
+    assert.equal(nodes.status.dataset.state, state);
+    assert.equal(nodes.status.textContent, trackingLabels[state]);
+    assert.match(nodes.latest.textContent, state === "updated" ? /Posição corrente/ : /Última posição conhecida/);
+    assert.match(nodes.latest.textContent, /-23\.000000, -46\.000000.*período #41/);
+    assert.equal(list.children[0].children[0].textContent, "Período #41 · <Motoboy> (#2)");
+    assert.match(nodes["map-message"].textContent, /Mapa indisponível/);
+  }
+  controller.dispose();
+  assert.deepEqual(list.children, []);
+  assert.equal(nodes.latest.textContent, "");
+});
+
+test("Leaflet desenha marcador e linhas independentes por período e por lacuna", () => {
+  const events = {};
+  const lines = [];
+  const marks = [];
+  const messages = [];
+  const panned = [];
+  let removed = false;
+  const map = { fitBounds() {}, panInside(point) { panned.push(point); }, remove() { removed = true; } };
+  const layer = () => ({ addTo: () => map });
+  const leaflet = {
+    map: () => map,
+    layerGroup: () => ({ addTo: () => ({ clearLayers() {} }) }),
+    tileLayer: (url, options) => {
+      assert.equal(url, "/tiles/{z}/{x}/{y}");
+      assert.equal(options.attribution, "Tiles Teste");
+      const tiles = { on(name, callback) { events[name] = callback; return tiles; }, addTo() {} };
+      return tiles;
+    },
+    marker: (point) => { marks.push(point); return layer(); },
+    circleMarker: () => layer(),
+    polyline: (points, options) => { lines.push({ points, options }); return layer(); },
+  };
+  const first = [timedPosition(0, -46), timedPosition(1, -45), timedPosition(3, -44), timedPosition(4, -43)];
+  const second = [timedPosition(5, -42, 42), timedPosition(6, -41, 42)];
+  const element = { hidden: true };
+  const renderer = createTrackingMap({ element, leaflet, setMessage: (value) => messages.push(value),
+    tiles: { url: "/tiles/{z}/{x}/{y}", attribution: "Tiles Teste" } });
+  renderer.render({ latestPosition: second.at(-1), periods: [{ positions: first }, { positions: second }] });
+  assert.deepEqual(lines.map(({ points }) => points), [...periodSegments(first), ...periodSegments(second)]);
+  assert.equal(lines.length, 3);
+  assert.notEqual(lines[0].options.color, lines[2].options.color);
+  assert.deepEqual(marks, [[-23, -41]]);
+  const later = timedPosition(7, -40, 42);
+  renderer.render({ latestPosition: later, periods: [{ positions: first }, { positions: [...second, later] }] });
+  assert.deepEqual(panned, [[-23, -40]]);
+  events.tileerror();
+  assert.match(messages.at(-1), /Mapa base indisponível/);
+  renderer.clear();
+  assert.equal(element.hidden, true);
+  assert.equal(removed, true);
+});
+
+test("provedor configurável exige atribuição; ausência de URL desativa os tiles", () => {
+  const tags = new Map();
+  const document = {
+    querySelector: (selector) => tags.get(selector),
+    createElement: () => ({
+      get innerHTML() { return this.textContent.replaceAll("<", "&lt;").replaceAll(">", "&gt;"); },
+    }),
+  };
+  assert.equal(configuredTiles(document), defaultTiles);
+  const url = 'meta[name="ermes-map-tile-url"]';
+  tags.set(url, { content: "/tiles/{z}/{x}/{y}" });
+  assert.deepEqual(configuredTiles(document), { url: "" });
+  tags.set('meta[name="ermes-map-tile-attribution"]', { content: " <Provedor> " });
+  assert.equal(configuredTiles(document).attribution, "&lt;Provedor&gt;");
+  assert.equal(configuredTiles(document).url, "/tiles/{z}/{x}/{y}");
+  tags.get(url).content = "";
+  assert.deepEqual(configuredTiles(document), { url: "" });
+});

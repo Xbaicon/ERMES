@@ -103,3 +103,43 @@
   .cart-heading, .cart-item { align-items: flex-start; flex-direction: column; }
 }
 .dashboard-section[hidden], [data-product-form][hidden] { display: none; }
+
+[data-delivery-card],
+.delivery-tracking {
+  min-width: 0;
+}
+
+.delivery-tracking {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #dce5e2;
+  overflow-wrap: anywhere;
+}
+
+.delivery-tracking [hidden] { display: none; }
+
+.tracking-status {
+  display: inline-block;
+  padding: .3rem .7rem;
+  border-radius: .5rem;
+  background: #edf0ee;
+  color: #263430;
+  font-weight: 700;
+}
+
+.tracking-status[data-state="updated"] { background: #dff3e9; color: #124d32; }
+.tracking-status[data-state="stale"] { background: #fff1d4; color: #624300; }
+.tracking-status[data-state="unavailable"] { background: #f8e6e6; color: #723333; }
+.tracking-status[data-state="paused"] { background: #e8eef9; color: #284577; }
+
+.tracking-map {
+  width: 100%;
+  height: clamp(14rem, 44vw, 22rem);
+  margin: .75rem 0;
+  border-radius: .5rem;
+  isolation: isolate;
+}
+
+[data-tracking-history] ol { padding-inline-start: 1.4rem; }
+[data-tracking-history] li { border-inline-start: .25rem solid; padding-inline-start: .6rem; margin-block: .5rem; }
+[data-tracking-history] small { display: block; }

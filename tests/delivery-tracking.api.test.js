@@ -45,8 +45,8 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
       VALUES (?, ?, datetime('now', '+1 day'))`).run(hashToken(token), id);
     return [name, `ermes_session=${token}`];
   }));
-  const request = (path, role, method = "GET", body) => fetch(base + path, {
-    method, headers: { "Content-Type": "application/json", ...(role ? { Cookie: cookies[role] } : {}) },
+  const request = (path, role, method = "GET", body, headers = {}) => fetch(base + path, {
+    method, headers: { "Content-Type": "application/json", ...(role ? { Cookie: cookies[role] } : {}), ...headers },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const createDelivery = (clientId = ids.client, companyId = companyA,
@@ -157,7 +157,15 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     snapshot = await tracking();
     assert.equal(snapshot.periods.length, 2);
     assert.equal(snapshot.periods[1].courierId, ids.courier);
-    assert.equal((await send("courier", position())).status, 201);
+    // A captura tem horário válido no novo período, mas o navegador a iniciou no anterior.
+    const fix = position();
+    const sendBound = (periodId) => request(courierPath("positions"), "courier", "POST", fix,
+      { "X-ERMES-Tracking-Period": String(periodId) });
+    assert.equal((await sendBound(snapshot.periods[0].id)).status, 409);
+    assert.equal((await tracking()).periods[1].positions.length, 0);
+    const written = await sendBound(snapshot.periods[1].id);
+    assert.equal(written.status, 201);
+    assert.equal((await written.json()).position.periodId, snapshot.periods[1].id);
     assert.equal((await action("courier", "arrive-destination")).status, 200);
     assert.equal((await tracking()).state, "paused");
     assert.equal((await action("courier", "fail", { reason: "Falha mecânica" })).status, 200);
@@ -176,6 +184,21 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     assert.equal((await send("replacement", position())).status, 201);
     assert.equal((await tracking()).state, "updated");
     assert.equal(snapshot.periods[0].positions.length, 3);
+  });
+
+  await context.test("aceite, chegada e coleta funcionam sem qualquer posição geográfica", async () => {
+    const noPosition = createDelivery(ids.otherClient, companyB);
+    const operation = (name) => request(`/api/courier/deliveries/${noPosition}/${name}`, "otherCourier", "POST", {});
+    assert.equal((await operation("accept")).status, 200);
+    assert.equal((await operation("arrive-pickup")).status, 200);
+    assert.equal((await operation("collect")).status, 200);
+    const snapshot = await request(`/api/company/deliveries/${noPosition}/tracking`, "otherCompany");
+    assert.equal(snapshot.status, 200);
+    const { tracking } = await snapshot.json();
+    assert.equal(tracking.state, "unavailable");
+    assert.equal(tracking.latestPosition, null);
+    assert.deepEqual(tracking.periods.map(({ positions }) => positions), [[], []]);
+    db.prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = ?").run(noPosition);
   });
 
   await context.test("revalidação e encerramento revogam cliente, mantêm empresa", async () => {

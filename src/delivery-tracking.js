@@ -61,7 +61,7 @@ function requirePosition(body) {
   return body;
 }
 
-export function recordTrackingPosition(deliveryId, courierId, companyId, body, currentSessionUser) {
+export function recordTrackingPosition(deliveryId, courierId, companyId, body, currentSessionUser, expectedPeriodId) {
   const input = requirePosition(body);
   return transaction(() => {
     const authenticated = currentSessionUser();
@@ -78,6 +78,9 @@ export function recordTrackingPosition(deliveryId, courierId, companyId, body, c
     const period = currentPeriod(deliveryId);
     if (!MOVING.has(delivery.status) || !period || period.courierId !== courierId) {
       throw trackingError("A Entrega não está em período rastreável.");
+    }
+    if (expectedPeriodId !== undefined && expectedPeriodId !== String(period.id)) {
+      throw trackingError("O período de rastreamento mudou.");
     }
     const receivedAt = new Date().toISOString();
     if (input.capturedAt < period.startedAt

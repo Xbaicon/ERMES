@@ -8,10 +8,10 @@ Atualize este documento sempre que uma funcionalidade mudar de estado.
 | --- | --- | --- |
 | Baseline 0.1 | Encerrada e congelada | Checkpoint oficial na tag `baseline-0.1`; código, testes e contratos abaixo descrevem esse checkpoint |
 | Baseline 0.2 | Encerrada | Referência funcional preservada durante a implementação da 0.3 |
-| Baseline 0.3 | Em implementação incremental | Backend de rastreamento geográfico em revisão; captura no navegador e mapa pertencem ao incremento 2 |
+| Baseline 0.3 | Aguardando revisão final | Backend integrado à main. O painel implementa captura, acompanhamento HTTP e mapa. |
 | Auditoria técnica 0.1 → 0.2 | Concluída | A análise técnica antecedeu a decisão de manter SQLite durante a implementação funcional |
-| Incremento atual | Backend de rastreamento 0.3 — aguardando revisão | Períodos, posições, autorização, estados e APIs sobre SQLite |
-| Próximo passo técnico | Revisão independente | Revisar este incremento antes do frontend da 0.3 |
+| Incremento atual | Frontend de rastreamento 0.3 | Coleta no primeiro plano para o motoboy. Estado, última posição e histórico para cliente e empresa. |
+| Próximo passo técnico | Revisão independente | Revisar a integração e executar validação em celular físico. |
 | Persistência atual | SQLite ativo | O backend da 0.3 evolui o SQLite sem migrar para MySQL |
 | Persistência futura | Etapa técnica separada | Eventual mudança de banco exige plano e regressão próprios; não é gate deste incremento |
 
@@ -20,18 +20,25 @@ Atualize este documento sempre que uma funcionalidade mudar de estado.
 - `RN-0.3-01–13` e `RF-0.3-01–11`, `RF-0.3-13–16`, `RF-0.3-20–21`,
   `RF-0.3-23–30`, `RF-0.3-32–33`, `RF-0.3-35–42`: suporte de backend
   implementado para períodos, posições, estados e autorização. Requisitos
-  compartilhados com a interface só poderão ser considerados completos após o
-  incremento 2 e revisão integrada.
-- `RN-0.3-14`, `RF-0.3-12`, `RF-0.3-17–19`, `RF-0.3-22`, `RF-0.3-31`,
-  `RF-0.3-34`, `RF-0.3-37`, `RF-0.3-43–48`: dependem de captura automática,
-  polling, apresentação cartográfica e estados visuais no frontend; pendentes.
-- `DA-0.3-02` está atendida no backend por HTTP. `DA-0.3-01` depende da
-  escolha e integração da camada cartográfica no incremento 2.
+  compartilhados com a interface são exercitados em conjunto no incremento 2.
 - A coluna legada `deliveries.last_location_json` não é lida nem escrita pelo
   rastreamento. SQLite permanece o banco deste incremento.
 - O POST revalida a sessão na transação de persistência, inclusive em leitura
   duplicada. A identidade histórica dos períodos é imutável; seu fechamento
   operacional continua permitido.
+
+## Baseline 0.3 — incremento 2: painel geográfico
+
+- Captura automática, polling, mapa e cinco estados visuais implementados.
+  O agrupamento de IDs registrado no incremento 1 para a interface é
+  `RN-0.3-14`, `RF-0.3-12`, `RF-0.3-17–19`, `RF-0.3-22`, `RF-0.3-31`,
+  `RF-0.3-34`, `RF-0.3-37` e `RF-0.3-43–48`.
+- `DA-0.3-01` usa Leaflet com provedor configurável. `DA-0.3-02` usa
+  polling HTTP. O único acréscimo ao contrato aprovado é a vinculação
+  opcional entre o POST geográfico e o ID do período observado.
+- O painel cancela capturas e consultas ao trocar de Entrega ou sair da
+  interface. Na retomada, consulta a sessão e o período. O histórico segue
+  a autorização por papel após o encerramento.
 
 ## Incrementos funcionais da Baseline 0.2
 
