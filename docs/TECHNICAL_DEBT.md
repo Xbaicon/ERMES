@@ -12,6 +12,20 @@ A liderança autorizou a integração do incremento 2 com os itens abaixo em abe
 | DT-004 | MEDIUM | Dois painéis visíveis da mesma sessão podem capturar e gravar posições distintas no mesmo período. |
 | DT-005 | LOW | README, painel e resposta de saúde ainda exibem referências de versão desatualizadas. A divergência antecede a 0.3. |
 
+### Correções propostas na branch `fix/estabilizacao-final-baseline-0.3`
+
+As cinco correções abaixo estão implementadas no working tree e **aguardam
+revisão independente**. Este registro mantém os problemas originais acima para
+rastreabilidade; a Baseline 0.3 ainda não foi aprovada nem encerrada.
+
+| ID | Correção implementada para revisão |
+| --- | --- |
+| DT-001 | O fim respeita início e última captura; a retomada usa o horário físico corrente e a ordem lógica é dada pelo ID do período. Após a primeira pausa, o registro exige o ID do período ativo. A projeção preserva a maior captura global e usa separadamente a posição do período ativo para atualidade, texto e marcador. Testes cobrem captura futura válida, recuo de uma hora com e sem posições, retomadas sucessivas e leitura atrasada. A correção residual aguarda revisão independente. |
+| DT-002 | Ações pendentes e avisos são isolados por Entrega; respostas tardias não substituem o aviso da Entrega selecionada. Testes cobrem sucesso e falha em ordens distintas, troca e retorno à seleção; correção aguarda revisão independente. |
+| DT-003 | Login e logout em outra aba invalidam respostas pendentes, encerram captura/polling e limpam os dados geográficos da interface. |
+| DT-004 | Web Locks mantém uma única aba responsável pela captura de cada período e libera a responsabilidade ao pausar, fechar ou falhar. |
+| DT-005 | Versão 0.3 em estabilização no README, painel e saúde, derivada de `package.json` na API. |
+
 ### Validações pendentes
 
 - Conferir a compatibilidade normativa entre baselines, incluindo os 21 critérios oficiais da seção 15 e a estratégia de testes da seção 15.1 da especificação consolidada da 0.3.

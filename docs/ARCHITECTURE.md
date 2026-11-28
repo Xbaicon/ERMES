@@ -19,13 +19,24 @@ precisão opcional não negativa e captura UTC com milissegundos. A captura deve
 pertencer ao período atual e não exceder o relógio do servidor em mais de 30
 segundos. `BEGIN IMMEDIATE` serializa gravação de posição com as transições
 operacionais. O índice único evita repetir a mesma leitura; o horário de
-recebimento não é atualizado em uma repetição. A posição corrente vem da maior
-captura aceita, e sua atualidade usa o menor entre captura e recebimento.
+recebimento não é atualizado em uma repetição. A posição corrente global vem
+da maior captura aceita. A posição de referência do período ativo é consultada
+separadamente; sua atualidade usa o menor entre captura e recebimento. Ela
+determina `updated` ou `stale` e alimenta texto e marcador durante o
+deslocamento atual, mesmo quando a maior captura global pertence a um período
+anterior. Sem posição no período ativo, a maior captura global permanece
+disponível apenas como última posição conhecida.
 Na mesma transação, o POST reconsulta a sessão pelo mecanismo existente,
 incluindo expiração e revogação. Gatilhos SQLite impedem alteração de ID,
 Entrega, motoboy e início do período, bem como exclusão de períodos; o
 fechamento legítimo atualiza fim e motivo. Esses gatilhos e a validação de
 vínculo posição/período precisam de equivalente em eventual migração de banco.
+O fechamento usa o maior horário entre relógio SQLite, início do período e
+última captura aceita. A retomada grava o horário físico corrente, sem herdá-lo
+do fim anterior: períodos sucessivos são ordenados pelo ID, mesmo quando seus
+intervalos físicos se sobrepõem após recuo do relógio ou captura futura válida.
+Após a primeira retomada, o registro de posição exige o ID do período ativo
+no cabeçalho para impedir que leituras atrasadas de outro período sejam aceitas.
 Durante período ativo, 120 segundos sem posição atual classificam como `stale`.
 O início de outro período sem posição própria apresenta `unavailable`, mesmo
 que uma posição do período anterior continue disponível como última conhecida.
@@ -58,6 +69,14 @@ anteriores. O POST vincula a captura ao período observado com
 plano ou reconectar, o painel consulta a sessão e o estado autorizado antes de
 retomar. Logout, respostas de revogação e saída da interface removem os dados
 geográficos exibidos. O histórico no navegador existe apenas em memória.
+`session-events.js` comunica login e logout entre abas por `BroadcastChannel`
+e evento `storage`, sem armazenar localização ou credenciais. Uma mudança
+invalida imediatamente requisições pendentes e limpa a visualização. A captura
+usa `Web Locks` exclusivos por motoboy, Entrega e período; a aba líder mantém
+o lock enquanto está ativa e o libera ao ocultar, fechar, perder o período ou
+falhar na localização. Sem suporte a Web Locks, a captura é suspensa para evitar
+envios concorrentes; o fluxo operacional da Entrega segue disponível. Chrome e
+Safari móveis atuais devem ser verificados no smoke físico pendente.
 Cliente e empresa exibem os estados do backend, o horário e a última posição
 disponível. Após o encerramento definitivo, só a empresa responsável pode
 consultar o histórico.

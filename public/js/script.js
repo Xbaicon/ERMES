@@ -124,6 +124,10 @@
       setLoading(button, true);
       try {
         await api("/api/auth/login", { method: "POST", body: JSON.stringify(body) });
+        const { createSessionEvents } = await import("./session-events.js");
+        const sessionEvents = createSessionEvents();
+        sessionEvents.announce();
+        sessionEvents.close();
         setMessage(message, "Acesso autorizado. Abrindo seu painel…", "success");
         window.setTimeout(() => { window.location.href = "painel.html"; }, 450);
       } catch (error) {

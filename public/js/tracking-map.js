@@ -40,6 +40,13 @@ export function periodSegments(positions, gap = 120_000) {
   return segments;
 }
 
+export function trackingDisplayReference({ activePeriodId, activePeriodPosition, latestPosition }) {
+  if (activePeriodId != null && activePeriodPosition?.periodId === activePeriodId) {
+    return { position: activePeriodPosition, fromActivePeriod: true };
+  }
+  return { position: latestPosition, fromActivePeriod: false };
+}
+
 export function createTrackingMap({ element, setMessage, leaflet, tiles = defaultTiles }) {
   let map;
   let layers;
@@ -54,18 +61,28 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
 
   return {
     clear,
-    render({ latestPosition, periods }) {
-      if (!latestPosition) return clear();
+    render(tracking) {
+      const { periods, state } = tracking;
+      const { position, fromActivePeriod } = trackingDisplayReference(tracking);
+      if (!position) return clear();
       if (!leaflet) return setMessage("Mapa indisponível. Os dados registrados continuam disponíveis em texto.");
       const paths = periods.map((period) => periodSegments(period.positions));
-      const latest = mapPoint(latestPosition);
+      const latest = mapPoint(position);
       const points = paths.flat(2);
       if (latest) points.push(latest);
       if (!points.length) {
         clear();
         return setMessage("Posição fora da área representável pelo mapa.");
       }
-      const geometry = JSON.stringify([paths, latest]);
+      const markerKind = fromActivePeriod
+        ? state === "updated" ? "Posição do período ativo" : "Última posição do período ativo"
+        : "Última posição conhecida";
+      const origin = periods.find((period) => period.id === position.periodId);
+      const courierId = origin?.courierId ?? position.courierId;
+      const courierLabel = courierId == null ? ""
+        : ` · motoboy ${origin?.courierName ? `${origin.courierName} ` : ""}(#${courierId})`;
+      const markerLabel = `${markerKind} · período #${position.periodId}${courierLabel} · ${position.capturedAt}`;
+      const geometry = JSON.stringify([paths, latest, position.periodId, markerLabel]);
       if (lastGeometry === geometry) return;
       element.hidden = false;
       try {
@@ -90,7 +107,7 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
             else leaflet.polyline(segment, { color, weight: 4, dashArray: index % 2 ? "8 5" : null }).addTo(layers);
           }
         });
-        if (latest) leaflet.marker(latest, { alt: "Última posição registrada", title: "Última posição registrada" }).addTo(layers);
+        if (latest) leaflet.marker(latest, { alt: markerLabel, title: markerLabel }).addTo(layers);
         if (initial) map.fitBounds(points, { padding: [24, 24], maxZoom: 16 });
         else if (latest && latest.toString() !== lastLatest) {
           map.panInside(latest, { padding: [24, 24], animate: false });

@@ -4,13 +4,23 @@ import { setupClientPayments } from "./client-payments.js";
 import { setupCompanyDrafts } from "./company-drafts.js";
 import { formatMoney as money, setupDeliveryPanel } from "./delivery-panels.js";
 import { setupOrderChat } from "./order-chat.js";
+import { createSessionEvents } from "./session-events.js";
 
 (function () {
   "use strict";
+  const sessionEvents = createSessionEvents();
+  let sessionInvalid = false;
+  sessionEvents.subscribe(() => {
+    sessionInvalid = true;
+    document.dispatchEvent(new Event("ermes:logout"));
+    window.location.replace("login.html");
+  });
 
   async function api(path, options = {}) {
+    if (sessionInvalid) throw new Error("A sessão foi alterada em outra aba.");
     const response = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...options });
     const data = await response.json().catch(() => ({}));
+    if (sessionInvalid) throw new Error("A sessão foi alterada em outra aba.");
     if (!response.ok) {
       const error = new Error(data.error || "Opera\u00e7\u00e3o n\u00e3o conclu\u00edda.");
       error.status = response.status;
@@ -226,8 +236,11 @@ import { setupOrderChat } from "./order-chat.js";
 
   async function main() {
     masks();
-    const { user } = await api("/api/auth/me");
+    const [{ user }, { baseline }] = await Promise.all([
+      api("/api/auth/me"), api("/api/health").catch(() => ({ baseline: null })),
+    ]);
     if (!user) return window.location.replace("login.html");
+    if (baseline) document.querySelector("[data-baseline-label]").textContent = `Baseline ${baseline} · em estabilização`;
     document.querySelector("[data-user-name]").textContent = user.fullName;
     const copy = {
       company: [user.companyProfile === "RESPONSAVEL" ? "RESPONSÁVEL DA EMPRESA" : "ATENDENTE",
@@ -246,6 +259,7 @@ import { setupOrderChat } from "./order-chat.js";
 
   document.querySelector("[data-logout]").addEventListener("click", async () => {
     document.dispatchEvent(new Event("ermes:logout"));
+    sessionEvents.announce();
     await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
     window.location.replace("login.html");
   });

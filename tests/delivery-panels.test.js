@@ -378,3 +378,144 @@ test("proposta aceita e depois cancelada preserva a decisão no painel", async (
   assert.match(html, /Encerrada pelo cancelamento voluntário do pedido após aceite/);
   assert.doesNotMatch(html, /data-delivery-action=/);
 });
+
+test("operação pendente bloqueia apenas a mesma Entrega e ambas atualizam o painel", async () => {
+  const { panel, elements } = panelFixture();
+  const detail = elements.get("[data-delivery-detail]");
+  let html = "";
+  let renderedButtons = [];
+  Object.defineProperty(detail, "innerHTML", {
+    get: () => html,
+    set(value) {
+      html = value;
+      renderedButtons = [...value.matchAll(/data-delivery-action="([^"]+)"/g)]
+        .map(([, action]) => ({ dataset: { deliveryAction: action }, disabled: false }));
+    },
+  });
+  detail.querySelectorAll = () => renderedButtons;
+  const first = { ...delivery, id: 8 };
+  const second = { ...delivery, id: 9, orderId: 13 };
+  const deliveries = [first, second];
+  const posts = [];
+  const pending = new Map();
+  const messages = [];
+  const message = elements.get("[data-delivery-message]");
+  const originalDocument = globalThis.document;
+  globalThis.document = { querySelector: () => panel, addEventListener() {} };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    await setupDeliveryPanel({ role: "client",
+      api: async (path, options) => {
+        if (options?.method === "POST") {
+          posts.push(path);
+          return new Promise((resolve, reject) => pending.set(path, { resolve, reject }));
+        }
+        if (path === "/api/client/deliveries") return { deliveries };
+        return { delivery: deliveries.find(({ id }) => path.endsWith(`/${id}`)) };
+      },
+      escapeHtml: String, showMessage: (_node, value) => {
+        messages.push(value);
+        message.textContent = value;
+        message.hidden = false;
+      },
+    });
+    const select = async (id) => {
+      elements.get("[data-delivery-list]").listener("click")({ target: {
+        closest: () => ({ dataset: { deliveryId: String(id) } }),
+      } });
+      await flush();
+    };
+    const click = () => {
+      const button = renderedButtons.find(({ dataset }) => dataset.deliveryAction === "cancel");
+      assert.ok(button);
+      return detail.listener("click")({ target: { closest: () => button } });
+    };
+    await select(8);
+    const firstAction = click();
+    await flush();
+    await click();
+    assert.deepEqual(posts, ["/api/client/deliveries/8/cancel"]);
+    await select(9);
+    const secondAction = click();
+    await flush();
+    assert.deepEqual(posts, ["/api/client/deliveries/8/cancel", "/api/client/deliveries/9/cancel"]);
+    await click();
+    assert.equal(posts.length, 2);
+    deliveries[0] = { ...first, status: "cancelled" };
+    pending.get(posts[0]).resolve({ delivery: deliveries[0] });
+    await firstAction;
+    assert.match(detail.innerHTML, /Entrega #9/);
+    assert.equal(renderedButtons[0].disabled, true);
+    pending.get(posts[1]).reject(new Error("falha simulada"));
+    await secondAction;
+    assert.match(messages.at(-1), /Entrega #9: falha simulada/);
+    assert.match(detail.innerHTML, /Entrega #9/);
+    assert.equal(renderedButtons[0].disabled, false);
+    await select(8);
+    assert.match(message.textContent, /Entrega #8: operação registrada/);
+    await select(9);
+    assert.match(message.textContent, /Entrega #9: falha simulada/);
+  } finally { globalThis.document = originalDocument; }
+});
+
+test("respostas tardias preservam o aviso da Entrega selecionada em ambas as ordens", async () => {
+  for (const [resultA, resultB] of [["success", "failure"], ["failure", "success"]]) {
+    const { panel, elements } = panelFixture();
+    const detail = elements.get("[data-delivery-detail]");
+    detail.querySelectorAll = () => [];
+    const message = elements.get("[data-delivery-message]");
+    const first = { ...delivery, id: 8 };
+    const second = { ...delivery, id: 9, orderId: 13 };
+    const deliveries = [first, second];
+    const pending = new Map();
+    const originalDocument = globalThis.document;
+    globalThis.document = { querySelector: () => panel, addEventListener() {} };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+      await setupDeliveryPanel({ role: "client",
+        api: async (path, options) => {
+          if (options?.method === "POST") return new Promise((resolve, reject) => {
+            pending.set(path, { resolve, reject });
+          });
+          if (path === "/api/client/deliveries") return { deliveries };
+          return { delivery: deliveries.find(({ id }) => path.endsWith(`/${id}`)) };
+        },
+        escapeHtml: String, showMessage: (_node, value) => {
+          message.textContent = value;
+          message.hidden = false;
+        },
+      });
+      const select = async (id) => {
+        elements.get("[data-delivery-list]").listener("click")({ target: {
+          closest: () => ({ dataset: { deliveryId: String(id) } }),
+        } });
+        await flush();
+      };
+      const click = () => detail.listener("click")({ target: {
+        closest: () => ({ dataset: { deliveryAction: "cancel" }, disabled: false }),
+      } });
+      await select(8);
+      const actionA = click();
+      await select(9);
+      const actionB = click();
+      await flush();
+      const pathA = "/api/client/deliveries/8/cancel";
+      const pathB = "/api/client/deliveries/9/cancel";
+      if (resultB === "failure") pending.get(pathB).reject(new Error("Falha B"));
+      else pending.get(pathB).resolve({ delivery: { ...second, status: "cancelled" } });
+      await actionB;
+      const noticeB = message.textContent;
+      assert.match(noticeB, /Entrega #9/);
+      if (resultA === "failure") pending.get(pathA).reject(new Error("Falha A"));
+      else pending.get(pathA).resolve({ delivery: { ...first, status: "cancelled" } });
+      await actionA;
+      assert.equal(message.textContent, noticeB);
+      assert.match(detail.innerHTML, /Entrega #9/);
+      await select(8);
+      assert.match(message.textContent, resultA === "failure" ? /Entrega #8: Falha A/
+        : /Entrega #8: operação registrada/);
+      await select(9);
+      assert.equal(message.textContent, noticeB);
+    } finally { globalThis.document = originalDocument; }
+  }
+});

@@ -1191,23 +1191,33 @@ não negativo. Latitude e longitude devem ser números finitos dentro de
 é preservado sem correção e não pode anteceder o período atual nem superar o
 horário do servidor em mais de 30 segundos. O servidor grava `receivedAt`.
 O painel envia o cabeçalho `X-ERMES-Tracking-Period` com o `activePeriodId`
-consultado antes da captura. Se fornecido, seu valor deve coincidir com o ID
-do período ativo na transação. Uma divergência retorna `409` sem gravar a
-posição. O cabeçalho é opcional para clientes anteriores e o JSON acima
-continua válido. A captura precisa pertencer ao período ativo e o motoboy
-precisa continuar atribuído no recebimento. Repetição não altera `receivedAt`.
+consultado antes da captura. Seu valor deve coincidir com o ID do período
+ativo na transação; uma divergência retorna `409` sem gravar a posição.
+O cabeçalho é opcional somente enquanto a Entrega ainda não passou por pausa
+e retomada. A partir do segundo período, sua ausência retorna `409`, pois
+o horário de captura sozinho não identifica o período de origem quando há
+recuo do relógio ou capturas futuras válidas. A captura precisa pertencer ao
+período ativo e o motoboy precisa continuar atribuído no recebimento.
+Repetição não altera `receivedAt`.
 A sessão é revalidada dentro da transação de gravação, inclusive para leituras
 duplicadas; expiração ou logout durante o envio do corpo impedem a operação.
 
-`tracking` contém `deliveryId`, `state`, `activePeriodId`, `latestPosition` e
-`periods`. Cada período informa `id`, `courierId`, `courierName`, `startedAt`,
+`tracking` contém `deliveryId`, `state`, `activePeriodId`, `latestPosition`,
+`activePeriodPosition` e `periods`. Cada período informa `id`, `courierId`,
+`courierName`, `startedAt`,
 `endedAt`, `endKind` (`paused`, `ended` ou `null`) e `positions` ordenadas por
 captura. Cada posição contém `id`, `periodId`, `courierId`, `latitude`,
 `longitude`, `accuracyMeters`, `capturedAt` e `receivedAt`. `latestPosition`
-é a maior captura aceita, independentemente da ordem de recebimento.
+é a maior captura aceita em toda a Entrega, independentemente da ordem de
+recebimento. `activePeriodPosition` é a maior captura aceita do período ativo,
+ou `null` se esse período ainda não possui posições ou se não há período ativo.
+O estado `updated` ou `stale` usa a posição do período ativo, sem mudar a
+posição corrente global. O painel apresenta e marca no mapa a posição do
+período ativo quando ela existe; caso contrário, usa `latestPosition` somente
+como última posição conhecida, com período e motoboy de origem identificados.
 Os estados de contrato são `updated`, `stale`, `unavailable`, `paused` e
 `ended`. `stale` ocorre após 120 segundos durante rastreamento ativo,
-calculados pelo menor entre captura e recebimento da posição corrente.
+calculados pelo menor entre captura e recebimento de `activePeriodPosition`.
 Um novo período sem leitura própria fica `unavailable`, preservando a última
 posição do período anterior apenas como contexto histórico.
 Não há expiração automática do histórico.

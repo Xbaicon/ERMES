@@ -155,13 +155,30 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   let selectionVersion = 0;
   let loadVersion = 0;
   let opening = false;
-  let operating = false;
+  const pendingOperations = new Set();
+  const deliveryNotices = new Map();
+
+  function syncNotice() {
+    const notice = selected && deliveryNotices.get(selected.id);
+    if (notice) showMessage(message, notice.text, notice.type);
+    else { message.textContent = ""; message.hidden = true; }
+  }
+
+  function rememberNotice(deliveryId, text, type = "error") {
+    deliveryNotices.set(deliveryId, { text, type });
+    if (selected?.id === deliveryId) syncNotice();
+  }
+
+  function clearNotice(deliveryId) {
+    deliveryNotices.delete(deliveryId);
+    if (selected?.id === deliveryId) syncNotice();
+  }
 
   function syncTracking(accepted = false) {
     if (!tracking) return;
     const eligible = selected && (role === "company" || !terminalStatuses.has(selected.status))
       && (role !== "courier" || selected.id === currentDeliveryId);
-    tracking.select(eligible && !operating ? selected.id : null, { accepted });
+    tracking.select(eligible && !pendingOperations.has(selected.id) ? selected.id : null, { accepted });
   }
 
   const renderList = () => {
@@ -174,6 +191,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   const renderDetail = (accepted = false) => {
     if (card) card.hidden = !selected;
     syncTracking(accepted);
+    syncNotice();
     if (!selected) { detail.hidden = true; return; }
     detail.hidden = false;
     const events = selected.events || [];
@@ -196,10 +214,12 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       ${selected.status === "awaiting_revalidation" ? '<p class="form-copy">Retorno recebido. A empresa precisa verificar a viabilidade e autorizar a liberação.</p>' : ""}
       <h4>Histórico</h4>
       <ol class="delivery-events">${events.map((item) => `<li><strong>${escapeHtml(item.eventType)}</strong><small>${escapeHtml(item.occurredAt)}</small></li>`).join("")}</ol>`;
+    if (pendingOperations.has(selected.id)) {
+      detail.querySelectorAll("[data-delivery-action]").forEach((button) => { button.disabled = true; });
+    }
   };
 
   async function load() {
-    message.hidden = true;
     const version = ++loadVersion;
     const selection = selectionVersion;
     if (role === "courier") {
@@ -269,7 +289,10 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
 
   list.addEventListener("click", (event) => {
     const button = event.target.closest("[data-delivery-id]");
-    if (button) open(Number(button.dataset.deliveryId)).catch((error) => showMessage(message, error.message));
+    if (button) {
+      const deliveryId = Number(button.dataset.deliveryId);
+      open(deliveryId).catch((error) => rememberNotice(deliveryId, error.message));
+    }
   });
   async function openAdjustmentEditor(deliveryId) {
     const [{ orderVersion, currentItems, canPropose }, { products }] = await Promise.all([
@@ -293,27 +316,36 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     const form = event.target.closest("[data-adjustment-form]");
     if (!form || role !== "company" || !selected) return;
     event.preventDefault();
+    const deliveryId = selected.id;
+    if (pendingOperations.has(deliveryId)) return;
+    pendingOperations.add(deliveryId);
+    clearNotice(deliveryId);
+    syncTracking();
     const submit = form.querySelector("button");
     submit.disabled = true;
     try {
       const items = Array.from(form.querySelectorAll("[data-adjustment-product]"), (input) => ({
         productId: Number(input.dataset.adjustmentProduct), quantity: Number(input.value),
       })).filter(({ quantity }) => quantity !== 0);
-      await api(`/api/company/deliveries/${selected.id}/adjustment`, {
+      await api(`/api/company/deliveries/${deliveryId}/adjustment`, {
         method: "POST", body: JSON.stringify({ version: Number(form.dataset.orderVersion), items }),
       });
       await load();
-      showMessage(message, "Proposta enviada ao cliente.", "success");
+      rememberNotice(deliveryId, `Entrega #${deliveryId}: proposta enviada ao cliente.`, "success");
     } catch (error) {
-      showMessage(message, error.message);
+      rememberNotice(deliveryId, `Entrega #${deliveryId}: ${error.message}`);
     } finally {
+      pendingOperations.delete(deliveryId);
       submit.disabled = false;
+      if (selected?.id === deliveryId) syncTracking();
     }
   });
 
   detail.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-delivery-action]");
-    if (!button || !selected || operating) return;
+    if (!button || !selected) return;
+    const deliveryId = selected.id;
+    if (pendingOperations.has(deliveryId)) return;
     const action = button.dataset.deliveryAction;
     const prefixes = { client: "/api/client", company: "/api/company", courier: "/api/courier" };
     let body = {};
@@ -326,34 +358,37 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     if (action === "confirm") body = { code: detail.querySelector("[data-delivery-code]").value };
     if (action === "fail") body = { reason: detail.querySelector("[data-delivery-failure-reason]").value };
     if (action === "occurrences") body = { type: detail.querySelector("[data-delivery-occurrence]").value };
+    pendingOperations.add(deliveryId);
+    clearNotice(deliveryId);
     button.disabled = true;
+    syncTracking();
     try {
       if (action === "adjustment-edit") {
-        await openAdjustmentEditor(selected.id);
+        await openAdjustmentEditor(deliveryId);
         return;
       }
-      const deliveryId = selected.id;
-      operating = true;
-      syncTracking();
       const endpoint = action.startsWith("adjustment-")
         ? `adjustment/${selected.adjustment.id}/${action.slice("adjustment-".length)}` : action;
       const result = await api(`${prefixes[role]}/deliveries/${deliveryId}/${endpoint}`, {
         method: "POST", body: JSON.stringify(body),
       });
-      operating = false;
       if (selected?.id === deliveryId) {
         selected = result.delivery ?? selected;
         if (action === "accept") currentDeliveryId = deliveryId;
         renderDetail(action === "accept");
       }
       await load();
-      showMessage(message, action === "confirm" ? "Entrega finalizada." : "Operação registrada.", "success");
+      rememberNotice(deliveryId, `Entrega #${deliveryId}: ${action === "confirm" ? "entrega finalizada." : "operação registrada."}`, "success");
     } catch (error) {
-      operating = false;
       await load().catch(() => {});
-      showMessage(message, error.message);
+      rememberNotice(deliveryId, `Entrega #${deliveryId}: ${error.message}`);
     } finally {
+      pendingOperations.delete(deliveryId);
       button.disabled = false;
+      if (selected?.id === deliveryId) {
+        if (action === "adjustment-edit") syncTracking();
+        else renderDetail(action === "accept");
+      }
     }
   });
   reload.addEventListener("click", () => load().catch((error) => showMessage(message, error.message)));
