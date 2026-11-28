@@ -13,6 +13,7 @@ const positionMessages = {
   sending: "Enviando a posição…",
   sent: "Posição enviada.",
   rejected: "A posição não foi aceita. O período será consultado antes de nova tentativa.",
+  coordination: "A captura coordenada não está disponível neste navegador.",
 };
 
 function accessRevoked(error) {
@@ -22,6 +23,7 @@ function accessRevoked(error) {
 export function createDeliveryTracking({
   role, userId, api, view, geolocation, permissions,
   clock = globalThis, now = Date.now, suspended = false,
+  locks = globalThis.navigator?.locks,
 }) {
   let deliveryId = null;
   let scope = null;
@@ -47,6 +49,41 @@ export function createDeliveryTracking({
   function stopPeriod(active) {
     active.period?.abort.abort();
     active.period = null;
+  }
+
+  function captureIfDue(active, period) {
+    if (!period.leader || period.capturing || now() < period.nextCapture) return;
+    period.capturing = true;
+    void capture(active, period).finally(() => { period.capturing = false; });
+  }
+
+  function yieldCapture(period) {
+    period.nextClaim = now() + captureInterval;
+    period.releaseLeadership?.();
+  }
+
+  async function claimPeriod(active, period) {
+    if (!locks?.request) return view.feedback(positionMessages.coordination);
+    period.claiming = true;
+    try {
+      await locks.request(`ermes:tracking:${userId}:${active.id}:${period.id}`,
+        { ifAvailable: true }, async (lock) => {
+          if (!lock || period.abort.signal.aborted || active !== scope) return;
+          period.leader = true;
+          captureIfDue(active, period);
+          await new Promise((resolve) => {
+            period.releaseLeadership = resolve;
+            if (period.abort.signal.aborted) resolve();
+            else period.abort.signal.addEventListener("abort", resolve, { once: true });
+          });
+          period.releaseLeadership = null;
+          period.leader = false;
+        });
+    } catch {
+      if (!period.abort.signal.aborted) view.feedback(positionMessages.coordination);
+    } finally {
+      period.claiming = false;
+    }
   }
 
   function stop() {
@@ -107,12 +144,19 @@ export function createDeliveryTracking({
   }
 
   async function capture(active, period) {
-    if (!geolocation) return view.feedback(positionMessages.unsupported);
+    if (!geolocation) {
+      view.feedback(positionMessages.unsupported);
+      return yieldCapture(period);
+    }
     await permissionReady;
     if (period.abort.signal.aborted || pendingLocation) return;
-    if (denied) return view.feedback(positionMessages.denied, permission?.state !== "denied");
+    if (denied) {
+      view.feedback(positionMessages.denied, permission?.state !== "denied");
+      return yieldCapture(period);
+    }
     if (permission?.state === "prompt" && !mayPrompt) {
-      return view.feedback(positionMessages.prompt, true);
+      view.feedback(positionMessages.prompt, true);
+      return yieldCapture(period);
     }
     mayPrompt = false;
     period.nextCapture = now() + captureInterval;
@@ -125,6 +169,7 @@ export function createDeliveryTracking({
       denied = error.code === 1;
       view.feedback(positionMessages[denied ? "denied" : error.code === 3 ? "timeout" : "unavailable"],
         denied && permission?.state !== "denied");
+      yieldCapture(period);
       return;
     }
     if (period.abort.signal.aborted) return;
@@ -151,6 +196,7 @@ export function createDeliveryTracking({
       } else {
         view.feedback("Envio da posição indisponível. Uma nova captura será tentada automaticamente.");
       }
+      yieldCapture(period);
     }
   }
 
@@ -160,14 +206,13 @@ export function createDeliveryTracking({
     if (active.period?.id !== activePeriodId) {
       stopPeriod(active);
       if (Number.isSafeInteger(activePeriodId) && activePeriodId > 0) {
-        active.period = { id: activePeriodId, abort: new AbortController(), nextCapture: 0, capturing: false };
+        active.period = { id: activePeriodId, abort: new AbortController(), nextCapture: 0,
+          nextClaim: 0, capturing: false, claiming: false, leader: false };
       }
     }
     const period = active.period;
-    if (period && !period.capturing && now() >= period.nextCapture) {
-      period.capturing = true;
-      void capture(active, period).finally(() => { period.capturing = false; });
-    }
+    if (period && !period.leader && !period.claiming && now() >= period.nextClaim) void claimPeriod(active, period);
+    if (period) captureIfDue(active, period);
   }
 
   async function poll(active) {

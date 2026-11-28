@@ -62,7 +62,12 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
   const courierPath = (suffix) => `/api/courier/deliveries/${id}/${suffix}`;
   const position = (capturedAt = new Date().toISOString(), latitude = -23.55, longitude = -46.63) =>
     ({ latitude, longitude, capturedAt, accuracyMeters: 8 });
-  const send = (role, body) => request(courierPath("positions"), role, "POST", body);
+  const send = (role, body) => {
+    const period = db.prepare(`SELECT id FROM delivery_tracking_periods
+      WHERE delivery_id = ? AND ended_at IS NULL`).get(id);
+    return request(courierPath("positions"), role, "POST", body,
+      period ? { "X-ERMES-Tracking-Period": String(period.id) } : {});
+  };
   const tracking = async (role = "company") => {
     const response = await request(`/api/${role === "company" ? "company" : "client"}/deliveries/${id}/tracking`, role);
     assert.equal(response.status, 200);
@@ -127,6 +132,7 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     assert.equal((await send("courier", old)).status, 201);
     let snapshot = await tracking();
     assert.equal(snapshot.latestPosition.id, current.id);
+    assert.equal(snapshot.activePeriodPosition.id, current.id);
     assert.deepEqual(snapshot.periods[0].positions.map((p) => p.capturedAt),
       snapshot.periods[0].positions.map((p) => p.capturedAt).toSorted());
     assert.equal((await send("courier", old)).status, 200);
@@ -143,7 +149,9 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     assert.equal((await request(`/api/courier/deliveries/${isolated}/positions`, "replacement", "POST",
       stalePosition)).status, 200);
     const stillStale = await request(`/api/client/deliveries/${isolated}/tracking`, "client");
-    assert.equal((await stillStale.json()).tracking.state, "stale");
+    const staleSnapshot = (await stillStale.json()).tracking;
+    assert.equal(staleSnapshot.state, "stale");
+    assert.equal(staleSnapshot.activePeriodPosition.capturedAt, stalePosition.capturedAt);
     db.prepare("UPDATE deliveries SET status = 'cancelled', courier_id = NULL WHERE id = ?").run(isolated);
   });
 
@@ -151,12 +159,17 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     assert.equal((await action("courier", "arrive-pickup")).status, 200);
     let snapshot = await tracking();
     assert.equal(snapshot.state, "paused");
+    assert.equal(snapshot.activePeriodPosition, null);
+    assert.ok(snapshot.latestPosition);
     assert.equal(snapshot.periods[0].endKind, "paused");
     assert.equal((await send("courier", position())).status, 409);
     assert.equal((await action("courier", "collect")).status, 200);
     snapshot = await tracking();
     assert.equal(snapshot.periods.length, 2);
     assert.equal(snapshot.periods[1].courierId, ids.courier);
+    assert.equal(snapshot.state, "unavailable");
+    assert.equal(snapshot.activePeriodPosition, null);
+    assert.ok(snapshot.latestPosition);
     // A captura tem horário válido no novo período, mas o navegador a iniciou no anterior.
     const fix = position();
     const sendBound = (periodId) => request(courierPath("positions"), "courier", "POST", fix,
@@ -179,10 +192,14 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     assert.equal(snapshot.periods.length, 4);
     assert.equal(snapshot.periods[3].courierId, ids.replacement);
     assert.equal(snapshot.state, "unavailable");
+    assert.equal(snapshot.activePeriodPosition, null);
     assert.ok(snapshot.latestPosition);
     assert.equal((await send("courier", position())).status, 404);
     assert.equal((await send("replacement", position())).status, 201);
-    assert.equal((await tracking()).state, "updated");
+    const replaced = await tracking();
+    assert.equal(replaced.state, "updated");
+    assert.equal(replaced.activePeriodPosition.periodId, snapshot.periods[3].id);
+    assert.equal(replaced.activePeriodPosition.courierId, ids.replacement);
     assert.equal(snapshot.periods[0].positions.length, 3);
   });
 
@@ -197,8 +214,135 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     const { tracking } = await snapshot.json();
     assert.equal(tracking.state, "unavailable");
     assert.equal(tracking.latestPosition, null);
+    assert.equal(tracking.activePeriodPosition, null);
     assert.deepEqual(tracking.periods.map(({ positions }) => positions), [[], []]);
     db.prepare("UPDATE deliveries SET status = 'cancelled' WHERE id = ?").run(noPosition);
+  });
+
+  await context.test("captura futura válida não bloqueia nova posição após pausa e coleta", async () => {
+    const deliveryId = createDelivery(ids.otherClient, companyB);
+    const path = (suffix) => `/api/courier/deliveries/${deliveryId}/${suffix}`;
+    const operation = (name) => request(path(name), "otherCourier", "POST", {});
+    assert.equal((await operation("accept")).status, 200);
+    const firstPeriod = db.prepare(`SELECT id FROM delivery_tracking_periods
+      WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId).id;
+    const future = position(new Date(Date.now() + 29_000).toISOString());
+    const post = (capture, periodId, headers = {}) => request(path("positions"), "otherCourier",
+      "POST", capture, { ...headers, ...(periodId == null ? {}
+        : { "X-ERMES-Tracking-Period": String(periodId) }) });
+    assert.equal((await post(future, firstPeriod)).status, 201);
+    assert.equal((await operation("arrive-pickup")).status, 200);
+    assert.equal((await operation("collect")).status, 200);
+    const resumed = db.prepare(`SELECT id, started_at AS startedAt FROM delivery_tracking_periods
+      WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId);
+    assert.ok(resumed.id > firstPeriod);
+    const current = position();
+    assert.equal((await post(current, firstPeriod)).status, 409);
+    assert.equal((await post(current, null)).status, 409);
+    assert.equal((await post(current, resumed.id)).status, 201);
+    const history = db.prepare(`SELECT period_id AS periodId, captured_at AS capturedAt
+      FROM delivery_tracking_positions WHERE delivery_id = ? ORDER BY period_id`).all(deliveryId);
+    assert.deepEqual(history.map(({ periodId }) => periodId), [firstPeriod, resumed.id]);
+    assert.equal(history[0].capturedAt, future.capturedAt);
+    // The original future capture remains the global current position until surpassed.
+    // The active period's recent position drives its own tracking state.
+    const state = await request(`/api/company/deliveries/${deliveryId}/tracking`, "otherCompany");
+    const currentState = (await state.json()).tracking;
+    assert.equal(currentState.latestPosition.capturedAt, future.capturedAt);
+    assert.equal(currentState.activePeriodPosition.capturedAt, current.capturedAt);
+    assert.equal(currentState.activePeriodPosition.periodId, resumed.id);
+    assert.equal(currentState.state, "updated");
+    db.prepare("UPDATE deliveries SET status = 'cancelled', courier_id = NULL WHERE id = ?")
+      .run(deliveryId);
+  });
+
+  await context.test("recuo controlado do relógio não reverte pausa ou retomada", async () => {
+    for (const withPosition of [false, true]) {
+      const deliveryId = createDelivery(ids.otherClient, companyB, "heading_to_pickup", ids.otherCourier);
+      const startedAt = new Date(Date.now() + (withPosition ? 20_000 : 3_600_000)).toISOString();
+      const capturedAt = new Date(Date.parse(startedAt) + 1_000).toISOString();
+      const periodId = Number(db.prepare(`INSERT INTO delivery_tracking_periods
+        (delivery_id, courier_id, started_at) VALUES (?, ?, ?)`).run(deliveryId, ids.otherCourier,
+        startedAt).lastInsertRowid);
+      if (withPosition) db.prepare(`INSERT INTO delivery_tracking_positions
+        (delivery_id, period_id, courier_id, latitude, longitude, captured_at, received_at)
+        VALUES (?, ?, ?, -23, -46, ?, ?)`).run(deliveryId, periodId, ids.otherCourier,
+        capturedAt, new Date().toISOString());
+      assert.ok(new Date().toISOString() < startedAt, "o relógio de fechamento está antes do início");
+      db.prepare("UPDATE deliveries SET status = 'awaiting_pickup' WHERE id = ?").run(deliveryId);
+      const closed = db.prepare(`SELECT started_at AS startedAt, ended_at AS endedAt, end_kind AS endKind
+        FROM delivery_tracking_periods WHERE id = ?`).get(periodId);
+      assert.equal(closed.endKind, "paused");
+      assert.ok(closed.endedAt >= (withPosition ? capturedAt : startedAt));
+      db.prepare("UPDATE deliveries SET status = 'heading_to_pickup' WHERE id = ?").run(deliveryId);
+      const reopened = db.prepare(`SELECT started_at AS startedAt FROM delivery_tracking_periods
+        WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId);
+      assert.ok(reopened.startedAt < closed.endedAt);
+      const currentPeriod = db.prepare(`SELECT id FROM delivery_tracking_periods
+        WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId).id;
+      const post = (periodId) => request(`/api/courier/deliveries/${deliveryId}/positions`,
+        "otherCourier", "POST", position(), { "X-ERMES-Tracking-Period": String(periodId) });
+      assert.equal((await post(periodId)).status, 409);
+      assert.equal((await post(currentPeriod)).status, 201);
+      db.prepare("UPDATE deliveries SET status = 'awaiting_pickup' WHERE id = ?").run(deliveryId);
+      db.prepare("UPDATE deliveries SET status = 'heading_to_pickup' WHERE id = ?").run(deliveryId);
+      const nextPeriod = db.prepare(`SELECT id FROM delivery_tracking_periods
+        WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId).id;
+      assert.ok(nextPeriod > currentPeriod);
+      assert.equal((await post(currentPeriod)).status, 409);
+      assert.equal((await post(nextPeriod)).status, 201);
+      const positions = db.prepare(`SELECT period_id AS periodId FROM delivery_tracking_positions
+        WHERE delivery_id = ? ORDER BY id`).all(deliveryId);
+      assert.deepEqual(positions.map(({ periodId }) => periodId),
+        withPosition ? [periodId, currentPeriod, nextPeriod] : [currentPeriod, nextPeriod]);
+      const state = await request(`/api/company/deliveries/${deliveryId}/tracking`, "otherCompany");
+      const snapshot = (await state.json()).tracking;
+      assert.equal(snapshot.state, "updated");
+      assert.equal(snapshot.activePeriodPosition.periodId, nextPeriod);
+      if (withPosition) assert.equal(snapshot.latestPosition.periodId, periodId);
+      db.prepare("UPDATE deliveries SET status = 'cancelled', courier_id = NULL WHERE id = ?").run(deliveryId);
+    }
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  });
+
+  await context.test("recuo de uma hora com posição anterior preserva corrente global e atualiza período ativo", async () => {
+    const deliveryId = createDelivery(ids.otherClient, companyB, "heading_to_pickup", ids.otherCourier);
+    const startedAt = new Date(Date.now() + 3_600_000).toISOString();
+    const oldCapture = new Date(Date.parse(startedAt) + 1_000).toISOString();
+    const oldId = Number(db.prepare(`INSERT INTO delivery_tracking_periods
+      (delivery_id, courier_id, started_at) VALUES (?, ?, ?)`)
+      .run(deliveryId, ids.otherCourier, startedAt).lastInsertRowid);
+    // Fixture from before a simulated one-hour clock rollback. Restore the
+    // production trigger before performing any operational transition.
+    const insertTrigger = db.prepare(`SELECT sql FROM sqlite_master
+      WHERE type = 'trigger' AND name = 'tracking_position_current_period_insert'`).get().sql;
+    db.exec("DROP TRIGGER tracking_position_current_period_insert");
+    try {
+      db.prepare(`INSERT INTO delivery_tracking_positions
+        (delivery_id, period_id, courier_id, latitude, longitude, captured_at, received_at)
+        VALUES (?, ?, ?, -23, -46, ?, ?)`).run(deliveryId, oldId, ids.otherCourier,
+        oldCapture, oldCapture);
+    } finally {
+      db.exec(insertTrigger);
+    }
+    db.prepare("UPDATE deliveries SET status = 'awaiting_pickup' WHERE id = ?").run(deliveryId);
+    db.prepare("UPDATE deliveries SET status = 'heading_to_pickup' WHERE id = ?").run(deliveryId);
+    const activeId = db.prepare(`SELECT id FROM delivery_tracking_periods
+      WHERE delivery_id = ? AND ended_at IS NULL`).get(deliveryId).id;
+    const current = position(new Date().toISOString(), -24, -47);
+    const written = await request(`/api/courier/deliveries/${deliveryId}/positions`, "otherCourier",
+      "POST", current, { "X-ERMES-Tracking-Period": String(activeId) });
+    assert.equal(written.status, 201);
+    const response = await request(`/api/company/deliveries/${deliveryId}/tracking`, "otherCompany");
+    const snapshot = (await response.json()).tracking;
+    assert.equal(snapshot.state, "updated");
+    assert.equal(snapshot.latestPosition.capturedAt, oldCapture);
+    assert.equal(snapshot.latestPosition.periodId, oldId);
+    assert.equal(snapshot.activePeriodPosition.capturedAt, current.capturedAt);
+    assert.equal(snapshot.activePeriodPosition.periodId, activeId);
+    assert.deepEqual(snapshot.periods.map(({ positions }) => positions.length), [1, 1]);
+    db.prepare("UPDATE deliveries SET status = 'cancelled', courier_id = NULL WHERE id = ?").run(deliveryId);
   });
 
   await context.test("revalidação e encerramento revogam cliente, mantêm empresa", async () => {

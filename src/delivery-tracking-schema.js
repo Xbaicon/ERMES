@@ -31,6 +31,13 @@ export function evolveDeliveryTrackingSchema(database) {
     CREATE TRIGGER IF NOT EXISTS tracking_period_delete
       BEFORE DELETE ON delivery_tracking_periods
       BEGIN SELECT RAISE(ABORT, 'tracking periods are retained'); END;
+    CREATE TRIGGER IF NOT EXISTS tracking_period_end_after_positions
+      BEFORE UPDATE OF ended_at ON delivery_tracking_periods
+      WHEN NEW.ended_at IS NOT NULL AND EXISTS (
+        SELECT 1 FROM delivery_tracking_positions
+        WHERE period_id = OLD.id AND captured_at > NEW.ended_at
+      )
+      BEGIN SELECT RAISE(ABORT, 'tracking period ends before a position'); END;
 
     CREATE TABLE IF NOT EXISTS delivery_tracking_positions (
       id INTEGER PRIMARY KEY,
@@ -72,7 +79,9 @@ export function evolveDeliveryTrackingSchema(database) {
       WHEN OLD.status IS NOT NEW.status OR OLD.courier_id IS NOT NEW.courier_id
       BEGIN
         UPDATE delivery_tracking_periods
-          SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+          SET ended_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), started_at,
+                COALESCE((SELECT max(captured_at) FROM delivery_tracking_positions
+                  WHERE period_id = delivery_tracking_periods.id), started_at)),
               end_kind = CASE WHEN NEW.courier_id IS OLD.courier_id
                 AND NEW.status IN ('awaiting_pickup', 'awaiting_confirmation',
                   'awaiting_return_confirmation', 'awaiting_revalidation')

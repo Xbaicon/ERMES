@@ -18,7 +18,7 @@ test("servidor responde, autentica e protege rotas da empresa", async (context) 
 
   const health = await fetch(`${base}/api/health`);
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { status: "ok", baseline: "0.1" });
+  assert.deepEqual(await health.json(), { status: "ok", baseline: "0.3" });
 
   const denied = await fetch(`${base}/api/company/products`);
   assert.equal(denied.status, 401);

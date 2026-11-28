@@ -3,12 +3,26 @@ import assert from "node:assert/strict";
 import { createDeliveryTracking } from "../public/js/delivery-tracking.js";
 import { createTrackingView, trackingLabels } from "../public/js/delivery-tracking-view.js";
 import { configuredTiles, createTrackingMap, defaultTiles, periodSegments } from "../public/js/tracking-map.js";
+import { createSessionEvents } from "../public/js/session-events.js";
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const fail = (status) => Object.assign(new Error("request failed"), { status });
 const fix = (timestamp, accuracy = 5) => ({ timestamp, coords: { latitude: -23, longitude: -46, accuracy } });
 
-function fixture(role = "courier", initialPermission = "granted") {
+function fakeLocks() {
+  const held = new Set();
+  return {
+    held,
+    async request(name, { ifAvailable }, callback) {
+      if (held.has(name)) return callback(null);
+      assert.equal(ifAvailable, true);
+      held.add(name);
+      try { return await callback({ name }); } finally { held.delete(name); }
+    },
+  };
+}
+
+function fixture(role = "courier", initialPermission = "granted", locks = fakeLocks()) {
   let now = Date.parse("2026-11-28T12:00:00.000Z");
   let sequence = 0;
   const timers = new Map();
@@ -49,6 +63,7 @@ function fixture(role = "courier", initialPermission = "granted") {
   };
   scenario.controller = createDeliveryTracking({
     role, userId: 1, clock, now: scenario.now,
+    locks,
     permissions: initialPermission === null ? undefined : { query: async () => permission },
     geolocation: {
       watchPosition(success, error, options) {
@@ -185,7 +200,7 @@ test("timeout, ausência de sinal e perda de rede permitem tentar novamente", as
   await s.tick(15_000);
   assert.equal(s.watches.size, 0);
   assert.match(s.display.feedback, /demorou/);
-  await s.tick(15_000);
+  await s.tick(30_000);
   s.callbacks[1].error({ code: 2 });
   await flush();
   assert.match(s.display.feedback, /não conseguiu/);
@@ -254,6 +269,137 @@ test("polling descarta resposta atrasada na troca de Entrega, revogação e logo
   assert.deepEqual(s.display, {});
 });
 
+test("abas compartilham uma única captura efetiva e transferem a liderança", async () => {
+  const locks = fakeLocks();
+  const first = fixture("courier", "granted", locks);
+  const second = fixture("courier", "granted", locks);
+  first.controller.select(7);
+  second.controller.select(7);
+  await flush();
+  assert.equal(first.watches.size + second.watches.size, 1);
+  assert.equal(locks.held.size, 1);
+  first.callbacks[0].success(fix(first.now()));
+  await flush();
+  assert.equal(first.posts().length + second.posts().length, 1);
+  await second.tick(10_000);
+  assert.equal(second.callbacks.length, 0);
+  first.controller.suspend();
+  await flush();
+  await second.tick(5_000);
+  assert.equal(second.watches.size, 1);
+  second.callbacks[0].error({ code: 2 });
+  await flush();
+  assert.equal(locks.held.size, 0);
+  first.controller.resume();
+  await flush();
+  assert.equal(first.watches.size, 1);
+  first.controller.dispose();
+  second.controller.dispose();
+  await flush();
+  assert.equal(locks.held.size, 0);
+});
+
+test("sem Web Locks não inicia captura simultânea insegura", async () => {
+  const s = fixture("courier", "granted", null);
+  s.controller.select(7);
+  await s.tick(30_000);
+  assert.equal(s.callbacks.length, 0);
+  assert.equal(s.posts().length, 0);
+  assert.match(s.display.feedback, /coordenada não está disponível/);
+  s.controller.dispose();
+});
+
+function sessionBrowsers() {
+  const browsers = new Set();
+  const channels = new Set();
+  const items = new Map();
+  const create = () => {
+    const browser = new EventTarget();
+    browsers.add(browser);
+    browser.localStorage = {
+      getItem: (key) => items.get(key) ?? null,
+      setItem(key, value) {
+        items.set(key, value);
+        for (const other of browsers) if (other !== browser) {
+          const event = new Event("storage");
+          Object.assign(event, { key, newValue: value });
+          other.dispatchEvent(event);
+        }
+      },
+    };
+    browser.BroadcastChannel = class extends EventTarget {
+      constructor(name) { super(); this.name = name; channels.add(this); }
+      postMessage(value) {
+        for (const other of channels) if (other !== this && other.name === this.name) {
+          const event = new Event("message");
+          event.data = value;
+          other.dispatchEvent(event);
+        }
+      }
+      close() { channels.delete(this); }
+    };
+    return browser;
+  };
+  return { create, items };
+}
+
+test("logout entre abas limpa mapa, invalida resposta atrasada e permite nova sessão", async () => {
+  const browsers = sessionBrowsers();
+  const oldTab = browsers.create();
+  const otherTab = browsers.create();
+  const oldSession = createSessionEvents({ browser: oldTab });
+  const logout = createSessionEvents({ browser: otherTab });
+  const s = fixture("client");
+  let complete;
+  s.read = () => new Promise((resolve) => { complete = resolve; });
+  oldSession.subscribe(() => s.controller.dispose());
+  s.controller.select(7);
+  await flush();
+  logout.announce();
+  assert.deepEqual(s.display, {});
+  complete({ tracking: { latestPosition: fix(s.now()), periods: [], state: "updated" } });
+  await flush();
+  assert.deepEqual(s.display, {});
+  assert.equal(s.timers.size, 0);
+  const fresh = createSessionEvents({ browser: oldTab });
+  const valid = fixture("client");
+  valid.controller.select(7);
+  await flush();
+  assert.equal(valid.display.snapshot.state, "unavailable");
+  fresh.subscribe(() => valid.controller.dispose());
+  logout.announce();
+  assert.deepEqual(valid.display, {});
+  assert.ok([...browsers.items.values()].every((value) => !value.includes("latitude")));
+  oldSession.close();
+  fresh.close();
+  logout.close();
+});
+
+test("logout remoto aborta envio pendente e callback de captura anterior", async () => {
+  const browsers = sessionBrowsers();
+  const current = createSessionEvents({ browser: browsers.create() });
+  const other = createSessionEvents({ browser: browsers.create() });
+  const s = fixture("courier");
+  let completePost;
+  s.post = () => new Promise((resolve) => { completePost = resolve; });
+  current.subscribe(() => s.controller.dispose());
+  s.controller.select(7);
+  await flush();
+  s.callbacks[0].success(fix(s.now()));
+  await flush();
+  assert.equal(s.posts().length, 1);
+  other.announce();
+  assert.equal(s.posts()[0].signal.aborted, true);
+  assert.deepEqual(s.display, {});
+  completePost({});
+  s.callbacks[0].success(fix(s.now()));
+  await flush();
+  assert.deepEqual(s.display, {});
+  assert.equal(s.posts().length, 1);
+  current.close();
+  other.close();
+});
+
 function trackingDOM() {
   const document = { createElement: () => node() };
   function node() {
@@ -311,6 +457,61 @@ test("polling da empresa apresenta os cinco estados e preserva a última posiç�
   controller.dispose();
   assert.deepEqual(list.children, []);
   assert.equal(nodes.latest.textContent, "");
+});
+
+test("marcador e horário seguem o período ativo sem substituir a posição global futura", () => {
+  const { root, nodes } = trackingDOM();
+  const markers = [];
+  const map = { fitBounds() {}, panInside() {}, remove() {} };
+  const leaflet = {
+    map: () => map,
+    layerGroup: () => ({ addTo: () => ({ clearLayers() {} }) }),
+    marker: (point, options) => { markers.push({ point, options }); return { addTo() {} }; },
+    circleMarker: () => ({ addTo() {} }),
+    polyline: () => ({ addTo() {} }),
+  };
+  const view = createTrackingView(root, "company", leaflet, { url: "" });
+  const former = { ...timedPosition(60, -46, 41), courierId: 2 };
+  const active = { ...timedPosition(1, -47, 42), courierId: 3 };
+  const periods = [
+    { id: 41, courierId: 2, courierName: "Anterior", startedAt: former.capturedAt,
+      endedAt: former.capturedAt, positions: [former] },
+    { id: 42, courierId: 3, courierName: "Atual", startedAt: active.capturedAt,
+      endedAt: null, positions: [active] },
+  ];
+  const tracking = { state: "updated", activePeriodId: 42,
+    latestPosition: former, activePeriodPosition: active, periods };
+  view.participant(tracking);
+  assert.equal(nodes.status.dataset.state, "updated");
+  assert.match(nodes.latest.textContent, /Posição do período ativo: -23\.000000, -47\.000000/);
+  assert.match(nodes.latest.textContent, /período #42 · motoboy Atual \(#3\)/);
+  assert.doesNotMatch(nodes.latest.textContent, /-46\.000000/);
+  assert.deepEqual(markers.at(-1).point, [-23, -47]);
+  assert.match(markers.at(-1).options.title,
+    /Posição do período ativo · período #42 · motoboy Atual \(#3\) · 2026-11-28T12:01:00.000Z/);
+  assert.equal(tracking.latestPosition, former);
+
+  view.participant({ ...tracking, state: "stale" });
+  assert.equal(nodes.status.dataset.state, "stale");
+  assert.match(nodes.latest.textContent, /Última posição do período ativo/);
+  assert.deepEqual(markers.at(-1).point, [-23, -47]);
+  assert.match(markers.at(-1).options.title, /Última posição do período ativo · período #42/);
+
+  view.participant({ ...tracking, state: "unavailable", activePeriodPosition: null,
+    periods: [periods[0], { ...periods[1], positions: [] }] });
+  assert.equal(nodes.status.dataset.state, "unavailable");
+  assert.match(nodes.latest.textContent, /Última posição conhecida: -23\.000000, -46\.000000/);
+  assert.match(nodes.latest.textContent, /período #41 · motoboy Anterior \(#2\)/);
+  assert.deepEqual(markers.at(-1).point, [-23, -46]);
+  assert.match(markers.at(-1).options.title,
+    /Última posição conhecida · período #41 · motoboy Anterior \(#2\) · 2026-11-28T13:00:00.000Z/);
+
+  for (const state of ["paused", "ended"]) {
+    view.participant({ ...tracking, state, activePeriodId: null, activePeriodPosition: null });
+    assert.equal(nodes.status.dataset.state, state);
+    assert.match(nodes.latest.textContent, /Última posição conhecida.*período #41/);
+    assert.deepEqual(markers.at(-1).point, [-23, -46]);
+  }
 });
 
 test("Leaflet desenha marcador e linhas independentes por período e por lacuna", () => {

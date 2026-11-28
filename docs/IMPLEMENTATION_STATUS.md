@@ -8,10 +8,10 @@ Atualize este documento sempre que uma funcionalidade mudar de estado.
 | --- | --- | --- |
 | Baseline 0.1 | Encerrada e congelada | Checkpoint oficial na tag `baseline-0.1`; código, testes e contratos abaixo descrevem esse checkpoint |
 | Baseline 0.2 | Encerrada | Referência funcional preservada durante a implementação da 0.3 |
-| Baseline 0.3 | Aguardando revisão final | Backend integrado à main. O painel implementa captura, acompanhamento HTTP e mapa. |
+| Baseline 0.3 | Em estabilização, aguardando revisão independente | Backend e frontend integrados à main; correções DT-001 a DT-005 estão no working tree para revisão. |
 | Auditoria técnica 0.1 → 0.2 | Concluída | A análise técnica antecedeu a decisão de manter SQLite durante a implementação funcional |
-| Incremento atual | Frontend de rastreamento 0.3 | Coleta no primeiro plano para o motoboy. Estado, última posição e histórico para cliente e empresa. |
-| Próximo passo técnico | Revisão independente | Revisar a integração e executar validação em celular físico. |
+| Incremento atual | Estabilização final 0.3 | Corrige consistência temporal, isolamento de ações, sessão e captura entre abas, e identificação de versão. |
+| Próximo passo técnico | Revisão independente e validação física | Revisar as cinco correções, conferir critérios normativos e testar GPS e tiles em dispositivo real. |
 | Persistência atual | SQLite ativo | O backend da 0.3 evolui o SQLite sem migrar para MySQL |
 | Persistência futura | Etapa técnica separada | Eventual mudança de banco exige plano e regressão próprios; não é gate deste incremento |
 
@@ -34,8 +34,9 @@ Atualize este documento sempre que uma funcionalidade mudar de estado.
   `RN-0.3-14`, `RF-0.3-12`, `RF-0.3-17–19`, `RF-0.3-22`, `RF-0.3-31`,
   `RF-0.3-34`, `RF-0.3-37` e `RF-0.3-43–48`.
 - `DA-0.3-01` usa Leaflet com provedor configurável. `DA-0.3-02` usa
-  polling HTTP. O único acréscimo ao contrato aprovado é a vinculação
-  opcional entre o POST geográfico e o ID do período observado.
+  polling HTTP. O POST geográfico vincula a captura ao ID do período observado;
+  após a primeira retomada, esse ID é obrigatório. A consulta distingue a
+  maior captura global da posição que representa o período ativo.
 - O painel cancela capturas e consultas ao trocar de Entrega ou sair da
   interface. Na retomada, consulta a sessão e o período. O histórico segue
   a autorização por papel após o encerramento.

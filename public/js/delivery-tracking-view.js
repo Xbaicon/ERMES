@@ -1,5 +1,5 @@
 import { createDeliveryTracking } from "./delivery-tracking.js";
-import { configuredTiles, createTrackingMap, periodColors } from "./tracking-map.js";
+import { configuredTiles, createTrackingMap, periodColors, trackingDisplayReference } from "./tracking-map.js";
 
 export const trackingLabels = Object.freeze({
   updated: "Localização atualizada",
@@ -107,9 +107,15 @@ export function createTrackingView(root, role, leaflet, tiles) {
       root.hidden = false;
       setText(notice, "");
       setState(tracking.state);
-      const position = tracking.latestPosition;
-      const label = tracking.state === "updated" ? "Posição corrente" : "Última posição conhecida";
-      setText(latest, position ? `${label}: ${coordinates(position)} · ${time(position.capturedAt)} · período #${position.periodId}`
+      const { position, fromActivePeriod } = trackingDisplayReference(tracking);
+      const label = fromActivePeriod
+        ? tracking.state === "updated" ? "Posição do período ativo" : "Última posição do período ativo"
+        : tracking.state === "updated" ? "Posição corrente" : "Última posição conhecida";
+      const origin = tracking.periods.find((period) => period.id === position?.periodId);
+      const courier = origin?.courierId ?? position?.courierId;
+      const courierLabel = courier == null ? ""
+        : ` · motoboy ${origin?.courierName ? `${origin.courierName} ` : ""}(#${courier})`;
+      setText(latest, position ? `${label}: ${coordinates(position)} · ${time(position.capturedAt)} · período #${position.periodId}${courierLabel}`
         : "Nenhuma posição registrada.");
       const historyKey = JSON.stringify(tracking.periods.map((period) => [
         period.id, period.startedAt, period.endedAt, period.courierName,

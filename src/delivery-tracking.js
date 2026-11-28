@@ -82,6 +82,13 @@ export function recordTrackingPosition(deliveryId, courierId, companyId, body, c
     if (expectedPeriodId !== undefined && expectedPeriodId !== String(period.id)) {
       throw trackingError("O período de rastreamento mudou.");
     }
+    // After a pause, capture timestamps alone cannot identify the originating
+    // period when the server clock has moved backwards. The browser already
+    // binds each reading to the period it observed before capture.
+    if (expectedPeriodId === undefined && db.prepare(`SELECT 1 FROM delivery_tracking_periods
+      WHERE delivery_id = ? AND id <> ? LIMIT 1`).get(deliveryId, period.id)) {
+      throw trackingError("Informe o período de rastreamento atual.");
+    }
     const receivedAt = new Date().toISOString();
     if (input.capturedAt < period.startedAt
       || Date.parse(input.capturedAt) > Date.parse(receivedAt) + 30_000) {
@@ -113,15 +120,18 @@ function trackingSnapshot(deliveryId, delivery) {
   const latest = db.prepare(`${positionSelect} WHERE delivery_id = ?
     ORDER BY captured_at DESC, id DESC LIMIT 1`).get(deliveryId) || null;
   const period = currentPeriod(deliveryId);
+  const activePeriodPosition = period ? db.prepare(`${positionSelect} WHERE period_id = ?
+    ORDER BY captured_at DESC, id DESC LIMIT 1`).get(period.id) || null : null;
   const now = Date.now();
-  const freshnessAt = latest ? Math.min(Date.parse(latest.capturedAt), Date.parse(latest.receivedAt)) : null;
+  const freshnessAt = activePeriodPosition
+    ? Math.min(Date.parse(activePeriodPosition.capturedAt), Date.parse(activePeriodPosition.receivedAt)) : null;
   const state = TERMINAL.has(delivery.status) ? "ended"
-    : period ? (!latest || latest.periodId !== period.id ? "unavailable"
+    : period ? (!activePeriodPosition ? "unavailable"
       : now - freshnessAt >= 120_000 ? "stale" : "updated")
       : periods.length ? "paused" : "unavailable";
   return {
     deliveryId, state, activePeriodId: period?.id ?? null,
-    latestPosition: latest,
+    latestPosition: latest, activePeriodPosition,
     periods: periods.map((item) => ({
       ...item, positions: positions.filter((position) => position.periodId === item.id),
     })),

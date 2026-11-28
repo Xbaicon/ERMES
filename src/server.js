@@ -1,5 +1,6 @@
 import { decideAdjustment, getAdjustment, proposeAdjustment } from "./order-adjustments.js";
 import { createServer } from "node:http";
+import packageInfo from "../package.json" with { type: "json" };
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -196,7 +197,7 @@ const duplicateEmailMessage = "Este e-mail já está cadastrado. Use outro e-mai
 async function api(request, response, url) {
   const { pathname } = url;
   if (request.method === "GET" && pathname === "/api/health") {
-    return json(response, 200, { status: "ok", baseline: "0.1" });
+    return json(response, 200, { status: "ok", baseline: packageInfo.version.match(/^\d+\.\d+/)[0] });
   }
   if (request.method === "GET" && pathname === "/api/auth/me") {
     return json(response, 200, { user: sessionUser(request) });

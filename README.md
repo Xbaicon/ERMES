@@ -1,10 +1,10 @@
-# ERMES — projeto em transição para a Baseline 0.2
+# ERMES — Baseline 0.3 em estabilização
 
-A implementação estável da **Baseline 0.1** está congelada na tag
-`baseline-0.1`. A **Baseline 0.2** é a baseline ativa de desenvolvimento; o
-código ainda permanece no estado 0.1. A auditoria técnica 0.1 → 0.2 foi
-concluída; o próximo passo é implementar a 0.2 incrementalmente sobre SQLite.
-A migração para MySQL permanece planejada como etapa técnica posterior.
+A **Baseline 0.2** foi concluída. Os dois incrementos funcionais da **Baseline
+0.3** (backend e frontend de rastreamento geográfico) estão integrados. A 0.3
+ainda passa por estabilização e validação independente; sua aprovação final
+não foi declarada. SQLite permanece em uso. A migração para MySQL é uma etapa
+técnica posterior.
 
 O objetivo deste repositório é oferecer uma base segura para a equipe continuar o desenvolvimento com o Codex sem transformar especificações ainda não implementadas ou pendências de negócio em decisões automáticas.
 
@@ -89,13 +89,13 @@ ERMES/
 3. Inicie uma nova conversa dentro do repositório.
 4. Peça: `Resuma as instruções e o estado atual do ERMES antes de alterar qualquer arquivo.`
 
-O Codex localizará `AGENTS.md`, que o direcionará à baseline ativa, ao delta
-0.1 → 0.2 e ao estado efetivamente implementado.
+O Codex localizará `AGENTS.md`; consulte também `docs/IMPLEMENTATION_STATUS.md`
+e `docs/TECHNICAL_DEBT.md` para o estado efetivo da 0.3.
 
 ## Importante
 
 Esta versão é uma **fundação de desenvolvimento**, não um sistema pronto para
 produção. O estado efetivo do código está em `docs/IMPLEMENTATION_STATUS.md`.
-Use `docs/ERMES_Baseline_0.2.md` como referência funcional ativa e
-`docs/ERMES_Changelog_0.1_para_0.2.md` para o delta; preserve os documentos da
-0.1 como histórico e referência para comportamentos não alterados.
+Use a especificação consolidada da Baseline 0.3 como referência para o
+rastreamento. As baselines anteriores permanecem como referência dos
+comportamentos que a 0.3 não alterou.
