@@ -1,3 +1,4 @@
+import { formatDateTime } from "./presentation.js";
 export const defaultTiles = Object.freeze({
   url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
@@ -96,13 +97,26 @@ export function trackingDisplayReference({ activePeriodId, activePeriodPosition,
 }
 
 export function createTrackingMap({ element, setMessage, leaflet, tiles = defaultTiles,
-  fetchTile = globalThis.fetch, objectUrls = globalThis.URL }) {
+  fetchTile = globalThis.fetch, objectUrls = globalThis.URL, Observer = globalThis.ResizeObserver }) {
   const failedTiles = new Set();
   let map;
   let layers;
   let lastGeometry;
   let lastLatest;
+  let observer;
+  let pendingBounds;
+  let pendingCenter;
+
+  function updateViewport() {
+    if (!map || element.clientWidth === 0) return;
+    map.invalidateSize?.({ animate: false, debounceMoveend: true });
+    if (pendingBounds) map.fitBounds(pendingBounds, { padding: [24, 24], maxZoom: 16 });
+    else if (pendingCenter) map.panInside(pendingCenter, { padding: [24, 24], animate: false });
+    pendingBounds = pendingCenter = undefined;
+  }
   function clear() {
+    observer?.disconnect();
+    observer = pendingBounds = pendingCenter = undefined;
     map?.remove();
     map = layers = lastGeometry = lastLatest = undefined;
     failedTiles.clear();
@@ -132,7 +146,7 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
       const courierId = origin?.courierId ?? position.courierId;
       const courierLabel = courierId == null ? ""
         : ` · motoboy ${origin?.courierName ? `${origin.courierName} ` : ""}(#${courierId})`;
-      const markerLabel = `${markerKind} · período #${position.periodId}${courierLabel} · ${position.capturedAt}`;
+      const markerLabel = `${markerKind} · período #${position.periodId}${courierLabel} · ${formatDateTime(position.capturedAt)}`;
       const geometry = JSON.stringify([paths, latest, position.periodId, markerLabel]);
       if (lastGeometry === geometry) return;
       element.hidden = false;
@@ -140,6 +154,10 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
         const initial = !map;
         if (initial) {
           map = leaflet.map(element, { scrollWheelZoom: false });
+          if (Observer) {
+            observer = new Observer(updateViewport);
+            observer.observe(element);
+          }
           layers = leaflet.layerGroup().addTo(map);
           if (tiles.url) {
             const layer = leaflet.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: tiles.maxZoom,
@@ -165,10 +183,9 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
           }
         });
         if (latest) leaflet.marker(latest, { alt: markerLabel, title: markerLabel }).addTo(layers);
-        if (initial) map.fitBounds(points, { padding: [24, 24], maxZoom: 16 });
-        else if (latest && latest.toString() !== lastLatest) {
-          map.panInside(latest, { padding: [24, 24], animate: false });
-        }
+        if (initial || pendingBounds) pendingBounds = points;
+        else if (latest && latest.toString() !== lastLatest) pendingCenter = latest;
+        if (pendingBounds || pendingCenter) updateViewport();
         lastLatest = latest?.toString();
         lastGeometry = geometry;
       } catch {

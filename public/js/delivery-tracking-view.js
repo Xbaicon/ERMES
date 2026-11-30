@@ -1,3 +1,4 @@
+import { formatDateTime } from "./presentation.js";
 import { createDeliveryTracking } from "./delivery-tracking.js";
 import { configuredTiles, createTrackingMap, periodColors, trackingDisplayReference } from "./tracking-map.js";
 
@@ -9,8 +10,6 @@ export const trackingLabels = Object.freeze({
   ended: "Rastreamento encerrado",
 });
 
-const timeFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "medium" });
-const time = (timestamp) => timeFormat.format(new Date(timestamp));
 const coordinates = ({ latitude, longitude }) => `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
 
 export function renderTrackingHistory(history, periods) {
@@ -22,13 +21,13 @@ export function renderTrackingHistory(history, periods) {
     title.textContent = `Período #${period.id} · ${period.courierName} (#${period.courierId})`;
     const summary = document.createElement("small");
     const count = period.positions.length;
-    const range = `${time(period.startedAt)} – ${period.endedAt ? time(period.endedAt) : "em andamento"}`;
+    const range = `${formatDateTime(period.startedAt)} – ${period.endedAt ? formatDateTime(period.endedAt) : "em andamento"}`;
     summary.textContent = `${range} · ${count === 1 ? "1 posição" : `${count} posições`}`;
     item.append(title, summary);
     if (count) {
       const last = document.createElement("small");
       const position = period.positions.at(-1);
-      last.textContent = `Último registro: ${coordinates(position)} · ${time(position.capturedAt)}`;
+      last.textContent = `Último registro: ${formatDateTime(position.capturedAt)} · ${coordinates(position)}`;
       item.append(last);
     }
     return item;
@@ -45,15 +44,23 @@ export function createTrackingView(root, role, leaflet, tiles) {
       <button class="button button-outline button-small" type="button" data-tracking-enable hidden>Ativar localização</button>
       <p class="form-copy">Mantenha o painel aberto em primeiro plano durante o deslocamento.</p>
     ` : `
-      <p class="form-copy" data-tracking-latest hidden></p>
+      <p class="tracking-reference" data-tracking-latest hidden></p>
+      <p class="form-copy" data-tracking-time hidden></p>
       <div class="tracking-map" data-tracking-map aria-label="Mapa das posições registradas" hidden></div>
       <p class="form-copy" data-tracking-map-message role="status" hidden></p>
+      <details class="tracking-coordinates" data-tracking-coordinates hidden>
+        <summary>Coordenadas da posição exibida</summary>
+        <p data-tracking-coordinates-value></p>
+      </details>
       <details data-tracking-history hidden><summary>Histórico por período</summary><ol></ol></details>
     `}`;
   const find = (name) => root.querySelector(`[data-tracking-${name}]`);
   const status = find("status");
   const notice = find("notice");
   const latest = find("latest");
+  const time = find("time");
+  const coordinatesDisclosure = find("coordinates");
+  const coordinatesValue = find("coordinates-value");
   const history = find("history");
   const feedback = find("feedback");
   const enable = find("enable");
@@ -81,6 +88,10 @@ export function createTrackingView(root, role, leaflet, tiles) {
       }
       if (latest) {
         setText(latest, "");
+        setText(time, "");
+        setText(coordinatesValue, "");
+        coordinatesDisclosure.hidden = true;
+        coordinatesDisclosure.open = false;
         history.querySelector("ol").replaceChildren();
         history.hidden = true;
         history.open = false;
@@ -115,8 +126,11 @@ export function createTrackingView(root, role, leaflet, tiles) {
       const courier = origin?.courierId ?? position?.courierId;
       const courierLabel = courier == null ? ""
         : ` · motoboy ${origin?.courierName ? `${origin.courierName} ` : ""}(#${courier})`;
-      setText(latest, position ? `${label}: ${coordinates(position)} · ${time(position.capturedAt)} · período #${position.periodId}${courierLabel}`
-        : "Nenhuma posição registrada.");
+      setText(latest, position ? `${label} · período #${position.periodId}${courierLabel}` : "Nenhuma posição registrada.");
+      setText(time, position ? `Última atualização exibida: ${formatDateTime(position.capturedAt)}` : "");
+      setText(coordinatesValue, position ? coordinates(position) : "");
+      coordinatesDisclosure.hidden = !position;
+      if (!position) coordinatesDisclosure.open = false;
       const historyKey = JSON.stringify(tracking.periods.map((period) => [
         period.id, period.startedAt, period.endedAt, period.courierName,
         period.positions.length, period.positions.at(-1)?.id,

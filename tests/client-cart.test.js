@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCart, createCartSubmitter } from "../public/js/client-cart.js";
+import { createCart, createCartSubmitter, setupClientCatalog } from "../public/js/client-cart.js";
 
 const company = { id: 1, name: "Empresa A" };
 const product = { id: 10, name: "Produto", priceCents: 1990, unitWeightKg: 0.5 };
@@ -98,4 +98,110 @@ test("envio inclui somente a escolha explícita de destino e destinatário", asy
     recipient,
   });
   assert.equal(Object.hasOwn(sent.recipient, "phone"), false);
+});
+
+test("Catálogo mostra o resultado de cada adição e mantém o total de itens no menu e no Carrinho", async (t) => {
+  const elements = new Map();
+  const attributes = new Map();
+  const navigation = { setAttribute: (key, value) => attributes.set(key, value), removeAttribute: (key) => attributes.delete(key) };
+  const element = (selector) => {
+    if (!elements.has(selector)) elements.set(selector, {
+      handlers: {},
+      addEventListener(type, handler) { this.handlers[type] = handler; },
+      querySelectorAll: () => [],
+      setAttribute() {},
+      closest: () => navigation,
+    });
+    return elements.get(selector);
+  };
+  const doc = Object.assign(element("document"), {
+    querySelector: element,
+    querySelectorAll: () => [],
+    defaultView: {
+      visualViewport: { offsetTop: 0, height: 844 },
+      scrollBy: () => assert.fail("Feedback já visível não deve mover o viewport"),
+    },
+  });
+  element(".dashboard-sidebar").getBoundingClientRect = () => ({ top: 0, bottom: 64, left: 0, right: 390 });
+  const previousDocument = globalThis.document;
+  globalThis.document = doc;
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+
+  const secondProduct = { ...product, id: 11, name: "Segundo produto" };
+  const otherCompany = { id: 2, name: "Empresa B" };
+  const otherProduct = { ...product, id: 20, name: "Produto de outra empresa" };
+  const responses = {
+    "/api/client/default-address": { defaultAddress: null },
+    "/api/client/companies": { companies: [company, otherCompany] },
+    "/api/client/companies/1/products": { products: [product, secondProduct] },
+    "/api/client/companies/2/products": { products: [otherProduct] },
+  };
+  await setupClientCatalog({
+    api: async (path) => responses[path],
+    money: (value) => `${value} centavos`,
+    escapeHtml: String,
+    showMessage: () => assert.fail("Adicionar produto deve apresentar o resultado no Catálogo"),
+  });
+
+  const click = (selector, button) => element(selector).handlers.click({ target: { closest: () => button } });
+  const chooseCompany = async (id) => {
+    click("[data-client-companies-list]", { dataset: { clientCompanyId: id } });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const add = (id, feedback) => click("[data-client-products-list]", {
+    dataset: { addProduct: id },
+    closest: () => ({ querySelector: () => feedback }),
+  });
+  const badge = element("[data-dashboard-cart-count]");
+  const status = element("[data-client-cart-status]");
+  const subtotal = element("[data-client-cart-subtotal]");
+  const feedback = () => ({ getBoundingClientRect: () => ({ top: 150, bottom: 200, left: 20, right: 370 }) });
+  const firstFeedback = feedback();
+  const secondFeedback = feedback();
+  const rejection = feedback();
+
+  await chooseCompany(1);
+  assert.match(element("[data-client-products-list]").innerHTML, /data-client-product-feedback role="status" aria-atomic="true"/);
+  add(product.id, firstFeedback);
+  assert.equal(firstFeedback.textContent, "Produto adicionado ao carrinho. 1 item no carrinho.");
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "1");
+
+  add(product.id, firstFeedback);
+  add(secondProduct.id, secondFeedback);
+  assert.equal(firstFeedback.textContent, "");
+  assert.equal(secondFeedback.textContent, "Produto adicionado ao carrinho. 3 itens no carrinho.");
+  assert.equal(badge.textContent, "3");
+  assert.equal(attributes.get("aria-label"), "Carrinho, 3 itens no carrinho");
+  assert.equal(status.textContent, "3 itens no carrinho.");
+  assert.equal(subtotal.textContent, "5970 centavos");
+
+  await chooseCompany(2);
+  assert.equal(secondFeedback.textContent, "");
+  add(otherProduct.id, rejection);
+  assert.equal(rejection.className, "catalog-status error");
+  assert.match(rejection.textContent, /Esvazie o carrinho/);
+  assert.equal(badge.textContent, "3");
+  assert.equal(subtotal.textContent, "5970 centavos");
+  assert.equal(element("[data-client-cart-company]").textContent, "Empresa: Empresa A");
+
+  click("[data-client-cart-items]", { dataset: { cartAction: "decrease", productId: product.id } });
+  assert.equal(rejection.textContent, "");
+  assert.equal(badge.textContent, "2");
+  assert.equal(subtotal.textContent, "3980 centavos");
+  element("[data-client-cart-clear]").handlers.click();
+  assert.equal(badge.hidden, true);
+  assert.equal(attributes.has("aria-label"), false);
+
+  add(otherProduct.id, rejection);
+  assert.equal(rejection.className, "catalog-status success");
+  doc.handlers["ermes:logout"]();
+  assert.equal(rejection.textContent, "");
+  assert.equal(badge.hidden, true);
+  add(otherProduct.id, rejection);
+  assert.equal(rejection.textContent, "");
+  assert.equal(status.textContent, "Carrinho vazio.");
 });

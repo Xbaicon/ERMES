@@ -4,13 +4,16 @@ import { setupClientPayments } from "./client-payments.js";
 import { setupCompanyDrafts } from "./company-drafts.js";
 import { formatMoney as money, setupDeliveryPanel } from "./delivery-panels.js";
 import { setupOrderChat } from "./order-chat.js";
+import { setupDashboardNavigation } from "./dashboard-navigation.js";
+import { vehicleLabel } from "./presentation.js";
 import { createSessionEvents } from "./session-events.js";
 
 (function () {
   "use strict";
   const sessionEvents = createSessionEvents();
   let sessionInvalid = false;
-  sessionEvents.subscribe(() => {
+  sessionEvents.subscribe((kind) => {
+    if (kind === "logout-complete") return;
     sessionInvalid = true;
     document.dispatchEvent(new Event("ermes:logout"));
     window.location.replace("login.html");
@@ -70,7 +73,7 @@ import { createSessionEvents } from "./session-events.js";
     const list = document.querySelector("[data-couriers-list]");
     const { couriers } = await api("/api/company/couriers");
     list.innerHTML = couriers.length ? couriers.map((courier) => `
-      <article class="list-item"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(courier.vehicleType)} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span></article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
+      <article class="list-item"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(vehicleLabel(courier.vehicleType))} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span></article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
   }
 
   async function loadFreightConfig() {
@@ -90,8 +93,7 @@ import { createSessionEvents } from "./session-events.js";
 
   async function setupCompany(user) {
     const canAdminister = user.companyProfile === "RESPONSAVEL";
-    document.querySelectorAll("[data-company-panel]").forEach((element) => { element.hidden = false; });
-    document.querySelectorAll("[data-company-admin]").forEach((element) => { element.hidden = !canAdminister; });
+    document.querySelector("[data-product-form]").hidden = !canAdminister;
     const productForm = document.querySelector("[data-product-form]");
     if (canAdminister) productForm.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -150,21 +152,30 @@ import { createSessionEvents } from "./session-events.js";
   }
 
   async function setupCourier(user) {
-    document.querySelector("[data-courier-panel]").hidden = false;
     const button = document.querySelector("[data-availability-toggle]");
     const title = document.querySelector("[data-availability-title]");
+    const message = document.querySelector("[data-availability-message]");
     let { isOnline } = await api("/api/courier/availability");
     const render = () => {
       title.textContent = isOnline ? "Você está online" : "Você está offline";
       button.textContent = isOnline ? "Ficar offline" : "Ficar online";
+      button.disabled = false;
+      title.dataset.online = String(isOnline);
       button.classList.toggle("button-outline", isOnline);
       button.classList.toggle("button-dark", !isOnline);
     };
     render();
     button.addEventListener("click", async () => {
-      ({ isOnline } = await api("/api/courier/availability", { method: "PATCH", body: JSON.stringify({ isOnline: !isOnline }) }));
-      render();
-      document.dispatchEvent(new CustomEvent("ermes:delivery-changed"));
+      button.disabled = true;
+      message.hidden = true;
+      try {
+        ({ isOnline } = await api("/api/courier/availability", { method: "PATCH", body: JSON.stringify({ isOnline: !isOnline }) }));
+        document.dispatchEvent(new Event("ermes:delivery-changed"));
+      } catch (error) {
+        showMessage(message, error.message);
+      } finally {
+        render();
+      }
     });
     await setupDeliveryPanel({ role: "courier", user, api, escapeHtml, showMessage, money });
   }
@@ -222,7 +233,6 @@ import { createSessionEvents } from "./session-events.js";
   }
 
   async function setupClient(user) {
-    document.querySelectorAll("[data-client-panel]").forEach((element) => { element.hidden = false; });
     const dependencies = { api, money, escapeHtml, showMessage, user };
     await Promise.all([
       setupDefaultAddress(),
@@ -236,22 +246,15 @@ import { createSessionEvents } from "./session-events.js";
 
   async function main() {
     masks();
-    const [{ user }, { baseline }] = await Promise.all([
-      api("/api/auth/me"), api("/api/health").catch(() => ({ baseline: null })),
-    ]);
+    const { user } = await api("/api/auth/me");
     if (!user) return window.location.replace("login.html");
-    if (baseline) document.querySelector("[data-baseline-label]").textContent = `Baseline ${baseline} · em estabilização`;
     document.querySelector("[data-user-name]").textContent = user.fullName;
-    const copy = {
-      company: [user.companyProfile === "RESPONSAVEL" ? "RESPONSÁVEL DA EMPRESA" : "ATENDENTE",
-        "Operação da empresa", user.companyProfile === "RESPONSAVEL"
-          ? "Gerencie a operação e os cadastros da empresa." : "Acompanhe pedidos, chat e Entregas da empresa."],
-      courier: ["ÁREA DO MOTOBOY", "Sua jornada de entregas", "Controle sua disponibilidade e acompanhe as próximas etapas do fluxo."],
-      client: ["ÁREA DO CLIENTE", "Empresas e seus produtos", "Consulte o catálogo disponível e mantenha seu endereço padrão atualizado."],
-    }[user.role] || ["PAINEL", "ERMES", "Acesso autenticado."];
-    document.querySelector("[data-role-label]").textContent = copy[0];
-    document.querySelector("[data-dashboard-title]").textContent = copy[1];
-    document.querySelector("[data-dashboard-description]").textContent = copy[2];
+    document.querySelector("[data-role-label]").textContent = {
+      client: "Painel do cliente",
+      company: user.companyProfile === "RESPONSAVEL" ? "Painel da empresa · Responsável" : "Painel da atendente",
+      courier: "Painel do motoboy",
+    }[user.role] || "Painel";
+    setupDashboardNavigation(user);
     if (user.role === "company") await setupCompany(user);
     if (user.role === "courier") await setupCourier(user);
     if (user.role === "client") await setupClient(user);
@@ -259,10 +262,11 @@ import { createSessionEvents } from "./session-events.js";
 
   document.querySelector("[data-logout]").addEventListener("click", async () => {
     document.dispatchEvent(new Event("ermes:logout"));
-    sessionEvents.announce();
+    sessionEvents.announce("logout-start");
     await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+    sessionEvents.announce("logout-complete");
     window.location.replace("login.html");
-  });
+  }, { once: true });
   main().catch((error) => {
     console.error(error);
     window.location.replace("login.html");

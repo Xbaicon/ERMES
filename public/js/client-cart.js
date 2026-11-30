@@ -100,6 +100,9 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   const cartSubtotal = document.querySelector("[data-client-cart-subtotal]");
   const cartWeight = document.querySelector("[data-client-cart-weight]");
   const cartMessage = document.querySelector("[data-client-cart-message]");
+  const cartCount = document.querySelector("[data-dashboard-cart-count]");
+  const cartNavigation = cartCount?.closest("button");
+  const sidebar = document.querySelector(".dashboard-sidebar");
   const clearButton = document.querySelector("[data-client-cart-clear]");
   const submitButton = document.querySelector("[data-client-cart-submit]");
   const destinationTypes = [...document.querySelectorAll("[data-client-destination-type]")];
@@ -119,6 +122,8 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   let selectedCompanyId = null;
   let currentProducts = [];
   let productsLoading = false;
+  let activeFeedback = null;
+  let sessionEnded = false;
 
   const formatAddress = (value) => [
     `${value.street}, ${value.number}`,
@@ -194,12 +199,36 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     element.textContent = message;
     element.className = `catalog-status${type ? ` ${type}` : ""}`;
   };
+  const showCatalogFeedback = (message, type) => {
+    setStatus(activeFeedback, message, type);
+    const browser = document.defaultView;
+    const viewport = browser.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportBottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight);
+    const messageRect = activeFeedback.getBoundingClientRect();
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const overlapsMessage = sidebarRect.left < messageRect.right && sidebarRect.right > messageRect.left;
+    const visibleTop = overlapsMessage && sidebarRect.top <= viewportTop
+      ? Math.max(viewportTop, sidebarRect.bottom) : viewportTop;
+
+    // Leave a few pixels for rounding only when the message needs to be revealed.
+    if (messageRect.top < visibleTop) {
+      browser.scrollBy({ top: Math.floor(messageRect.top - visibleTop - 4), behavior: "instant" });
+    } else if (messageRect.bottom > viewportBottom) {
+      browser.scrollBy({ top: Math.ceil(messageRect.bottom - viewportBottom + 4), behavior: "instant" });
+    }
+  };
+  const clearCatalogFeedback = () => {
+    if (!activeFeedback) return;
+    setStatus(activeFeedback, "");
+    activeFeedback = null;
+  };
   const escapeAttribute = (value) => escapeHtml(value).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const updateControls = () => {
     companiesList.querySelectorAll("button").forEach((button) => {
-      button.disabled = productsLoading || submitter.pending;
+      button.disabled = sessionEnded || productsLoading || submitter.pending;
     });
-    productsList.querySelectorAll("button").forEach((button) => { button.disabled = submitter.pending; });
+    productsList.querySelectorAll("button").forEach((button) => { button.disabled = sessionEnded || submitter.pending; });
   };
   const renderCompanies = () => {
     companiesList.innerHTML = companies.map((company) => `
@@ -214,6 +243,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
         <h4>${escapeHtml(product.name)}</h4>
         ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
         <p class="catalog-product-meta"><span>${money(product.priceCents)}</span><span>${Number(product.unitWeightKg).toLocaleString("pt-BR")} kg</span></p>
+        <p class="catalog-status" data-client-product-feedback role="status" aria-atomic="true"></p>
         <button class="button button-outline button-small" type="button" data-add-product="${product.id}"
                 aria-label="Adicionar ${escapeAttribute(product.name)} ao carrinho">Adicionar ao carrinho</button>
       </article>`).join("");
@@ -221,6 +251,8 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   };
   const renderCart = () => {
     const lines = cart.lines();
+    const quantity = lines.reduce((total, item) => total + item.quantity, 0);
+    const countLabel = `${quantity} ${quantity === 1 ? "item" : "itens"} no carrinho`;
     const { subtotalCents, weightKg } = cart.totals();
     const exceedsWeightLimit = weightKg > 12 + Number.EPSILON * 12;
     cartCompany.textContent = cart.company ? `Empresa: ${cart.company.name}` : "Nenhuma empresa selecionada para o carrinho.";
@@ -239,8 +271,14 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
       </div>`).join("");
     cartSubtotal.textContent = money(subtotalCents);
     cartWeight.textContent = `${weightKg.toLocaleString("pt-BR", { maximumFractionDigits: 6 })} kg`;
+    if (cartCount) {
+      cartCount.hidden = quantity === 0;
+      cartCount.textContent = quantity ? String(quantity) : "";
+      if (quantity) cartNavigation.setAttribute("aria-label", `Carrinho, ${countLabel}`);
+      else cartNavigation.removeAttribute("aria-label");
+    }
     setStatus(cartStatus, !lines.length ? "Carrinho vazio."
-      : exceedsWeightLimit ? "Peso acima de 12 kg. Reduza quantidades ou remova itens." : `${lines.length} produto(s) no carrinho.`, exceedsWeightLimit ? "error" : "");
+      : exceedsWeightLimit ? "Peso acima de 12 kg. Reduza quantidades ou remova itens." : `${countLabel}.`, exceedsWeightLimit ? "error" : "");
     submitButton.disabled = submitter.pending || !lines.length || exceedsWeightLimit;
     if (!optionsAreValid()) submitButton.disabled = true;
     submitButton.textContent = submitter.pending ? "Criando pedido…" : "Criar pedido draft";
@@ -248,6 +286,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     cartItems.setAttribute("aria-busy", String(submitter.pending));
     renderOrderOptions();
     updateControls();
+    return countLabel;
   };
 
   companiesList.addEventListener("click", (event) => {
@@ -258,13 +297,21 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   });
   productsList.addEventListener("click", (event) => {
     const button = event.target.closest("[data-add-product]");
-    if (!button || productsLoading || submitter.pending) return;
+    if (!button || sessionEnded || productsLoading || submitter.pending) return;
     const company = companies.find(({ id }) => id === selectedCompanyId);
     const product = currentProducts.find(({ id }) => id === Number(button.dataset.addProduct));
     if (!company || !product) return;
+    clearCatalogFeedback();
     cartMessage.hidden = true;
-    try { cart.add(company, product); renderCart(); }
-    catch (error) { showMessage(cartMessage, error.message); }
+    activeFeedback = button.closest(".catalog-product").querySelector("[data-client-product-feedback]");
+    try {
+      cart.add(company, product);
+    } catch (error) {
+      showCatalogFeedback(error.message, "error");
+      return;
+    }
+    const countLabel = renderCart();
+    showCatalogFeedback(`Produto adicionado ao carrinho. ${countLabel}.`, "success");
   });
   cartItems.addEventListener("click", (event) => {
     const button = event.target.closest("[data-cart-action]");
@@ -272,6 +319,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     const productId = Number(button.dataset.productId);
     const line = cart.lines().find(({ productId: id }) => id === productId);
     if (!line) return;
+    clearCatalogFeedback();
     cartMessage.hidden = true;
     try {
       if (button.dataset.cartAction === "remove") cart.remove(productId);
@@ -282,6 +330,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   });
   clearButton.addEventListener("click", () => {
     if (submitter.pending) return;
+    clearCatalogFeedback();
     cart.clear();
     cartMessage.hidden = true;
     renderCart();
@@ -298,8 +347,17 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     defaultAddressLoading = false;
     renderCart();
   });
+  document.addEventListener("ermes:logout", () => {
+    sessionEnded = true;
+    clearCatalogFeedback();
+    cart.clear();
+    cartMessage.hidden = true;
+    cartMessage.textContent = "";
+    renderCart();
+  });
   submitButton.addEventListener("click", async () => {
     if (submitter.pending || !cart.lines().length || cart.totals().weightKg > 12 + Number.EPSILON * 12) return;
+    clearCatalogFeedback();
     if (!optionsAreValid()) {
       const options = orderOptions();
       showMessage(cartMessage, options.destination.type === "default" && !defaultAddress
@@ -312,16 +370,17 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     renderCart();
     try {
       const order = await operation;
-      showMessage(cartMessage, `Pedido draft #${order.id} criado. Subtotal: ${money(order.itemsTotalCents)}; peso: ${order.weightKg.toLocaleString("pt-BR")} kg.`, "success");
+      if (!sessionEnded) showMessage(cartMessage, `Pedido em rascunho #${order.id} criado. Subtotal: ${money(order.itemsTotalCents)}; peso: ${order.weightKg.toLocaleString("pt-BR")} kg.`, "success");
     } catch (error) {
-      showMessage(cartMessage, error.message);
+      if (!sessionEnded) showMessage(cartMessage, error.message);
     } finally {
       renderCart();
     }
   });
 
   async function loadCompanyProducts(company) {
-    if (productsLoading || submitter.pending || company.id === selectedCompanyId) return;
+    if (sessionEnded || productsLoading || submitter.pending || company.id === selectedCompanyId) return;
+    clearCatalogFeedback();
     selectedCompanyId = company.id;
     currentProducts = [];
     productsLoading = true;
@@ -353,7 +412,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     const result = await api("/api/client/default-address");
     if (defaultAddressRevision === addressLoadRevision) defaultAddress = result.defaultAddress;
   } catch (error) {
-    showMessage(cartMessage, `Não foi possível carregar o endereço padrão. ${error.message}`);
+    if (!sessionEnded) showMessage(cartMessage, `Não foi possível carregar o endereço padrão. ${error.message}`);
   } finally {
     defaultAddressLoading = false;
     renderCart();

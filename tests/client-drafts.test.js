@@ -110,6 +110,7 @@ test("interface informa quando a empresa confirma enquanto o cliente editava", a
     "[data-client-draft-items]", "[data-client-draft-subtotal]",
     "[data-client-draft-weight]", "[data-client-draft-editor-status]", "[data-client-draft-message]",
     "[data-client-draft-products]", "[data-client-draft-products-status]", "[data-client-draft-save]",
+    "[data-client-draft-submit]",
   ];
   const elements = new Map(selectors.map((selector) => [selector, element()]));
   const originalDocument = globalThis.document;
@@ -141,11 +142,13 @@ test("interface informa quando a empresa confirma enquanto o cliente editava", a
     list.listener("click")({ target: { closest: () => ({ dataset: { clientDraftId: String(order.id) } }) } });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(save.disabled, false);
+    assert.equal(elements.get("[data-client-draft-submit]").disabled, false);
     await save.listener("click")();
     assert.match(title.textContent, /confirmado pela empresa/i);
     assert.match(editorStatus.textContent, /n.o est. mais dispon.vel para edi..o/i);
     assert.match(message.textContent, /empresa confirmou/i);
     assert.equal(save.disabled, true);
+    assert.equal(elements.get("[data-client-draft-submit]").disabled, true);
     assert.equal(list.innerHTML, "");
   } finally {
     globalThis.document = originalDocument;

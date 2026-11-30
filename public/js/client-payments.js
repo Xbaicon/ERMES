@@ -1,3 +1,4 @@
+import { formatDateTime } from "./presentation.js";
 export function createPaymentSubmitter(orderId, api) {
   let pending = false;
   return {
@@ -77,8 +78,8 @@ export async function setupClientPayments({ api, money, escapeHtml, showMessage 
     company.textContent = selectedOrder.company.name;
     setStatus(status, orderFinancialLabel(selectedOrder),
       selectedOrder.paymentStatus === "pending" ? "" : "success");
-    confirmedAt.textContent = selectedOrder.confirmedAt;
-    paidAt.textContent = selectedOrder.paymentPaidAt || "Ainda não confirmado";
+    confirmedAt.textContent = formatDateTime(selectedOrder.confirmedAt);
+    paidAt.textContent = selectedOrder.paymentPaidAt ? formatDateTime(selectedOrder.paymentPaidAt) : "Ainda não confirmado";
     recipient.textContent = selectedOrder.recipientSnapshot.type === "self"
       ? `Você (${selectedOrder.recipientSnapshot.name})`
       : `Outra pessoa: ${selectedOrder.recipientSnapshot.name}`;

@@ -409,7 +409,7 @@ function trackingDOM() {
       replaceChildren(...children) { this.children = children; },
     };
   }
-  const nodes = Object.fromEntries(["status", "notice", "latest", "history", "map", "map-message"].map((name) => [name, node()]));
+  const nodes = Object.fromEntries(["status", "notice", "latest", "time", "coordinates", "coordinates-value", "history", "map", "map-message"].map((name) => [name, node()]));
   const list = node();
   nodes.history.querySelector = () => list;
   const root = { ...node(), querySelector: (selector) => nodes[selector.slice(15, -1)] };
@@ -450,13 +450,18 @@ test("polling da empresa apresenta os cinco estados e preserva a última posiç�
     assert.equal(nodes.status.dataset.state, state);
     assert.equal(nodes.status.textContent, trackingLabels[state]);
     assert.match(nodes.latest.textContent, state === "updated" ? /Posição corrente/ : /Última posição conhecida/);
-    assert.match(nodes.latest.textContent, /-23\.000000, -46\.000000.*período #41/);
+    assert.match(nodes.latest.textContent, /período #41/);
+    assert.match(nodes["coordinates-value"].textContent, /-23\.000000, -46\.000000/);
+    assert.equal(nodes.time.textContent, "Última atualização exibida: 28/11/2026 às 09:00:00");
     assert.equal(list.children[0].children[0].textContent, "Período #41 · <Motoboy> (#2)");
     assert.match(nodes["map-message"].textContent, /Mapa indisponível/);
   }
   controller.dispose();
   assert.deepEqual(list.children, []);
   assert.equal(nodes.latest.textContent, "");
+  assert.equal(nodes.time.textContent, "");
+  assert.equal(nodes["coordinates-value"].textContent, "");
+  assert.equal(nodes.coordinates.hidden, true);
 });
 
 test("marcador e horário seguem o período ativo sem substituir a posição global futura", () => {
@@ -483,12 +488,12 @@ test("marcador e horário seguem o período ativo sem substituir a posição glo
     latestPosition: former, activePeriodPosition: active, periods };
   view.participant(tracking);
   assert.equal(nodes.status.dataset.state, "updated");
-  assert.match(nodes.latest.textContent, /Posição do período ativo: -23\.000000, -47\.000000/);
+  assert.match(nodes.latest.textContent, /Posição do período ativo · período #42/);
   assert.match(nodes.latest.textContent, /período #42 · motoboy Atual \(#3\)/);
-  assert.doesNotMatch(nodes.latest.textContent, /-46\.000000/);
+  assert.equal(nodes["coordinates-value"].textContent, "-23.000000, -47.000000");
   assert.deepEqual(markers.at(-1).point, [-23, -47]);
   assert.match(markers.at(-1).options.title,
-    /Posição do período ativo · período #42 · motoboy Atual \(#3\) · 2026-11-28T12:01:00.000Z/);
+    /Posição do período ativo · período #42 · motoboy Atual \(#3\) · 28\/11\/2026 às 09:01:00/);
   assert.equal(tracking.latestPosition, former);
 
   view.participant({ ...tracking, state: "stale" });
@@ -500,11 +505,12 @@ test("marcador e horário seguem o período ativo sem substituir a posição glo
   view.participant({ ...tracking, state: "unavailable", activePeriodPosition: null,
     periods: [periods[0], { ...periods[1], positions: [] }] });
   assert.equal(nodes.status.dataset.state, "unavailable");
-  assert.match(nodes.latest.textContent, /Última posição conhecida: -23\.000000, -46\.000000/);
+  assert.match(nodes.latest.textContent, /Última posição conhecida · período #41/);
   assert.match(nodes.latest.textContent, /período #41 · motoboy Anterior \(#2\)/);
+  assert.equal(nodes["coordinates-value"].textContent, "-23.000000, -46.000000");
   assert.deepEqual(markers.at(-1).point, [-23, -46]);
   assert.match(markers.at(-1).options.title,
-    /Última posição conhecida · período #41 · motoboy Anterior \(#2\) · 2026-11-28T13:00:00.000Z/);
+    /Última posição conhecida · período #41 · motoboy Anterior \(#2\) · 28\/11\/2026 às 10:00:00/);
 
   for (const state of ["paused", "ended"]) {
     view.participant({ ...tracking, state, activePeriodId: null, activePeriodPosition: null });
@@ -682,4 +688,38 @@ test("tiles: status HTTP, x-blocked, CORS, rede, falha parcial e recuperação",
     emit("tileunload", hiddenHeader); emit("tileunload", healthy); emit("tileunload", recovered);
     assert.ok(revoked.length >= 3);
   } finally { globalThis.document = originalDocument; }
+});
+
+test("mapa aguarda dimensões ao iniciar oculto e recalcula ao revelar a seção", () => {
+  const calls = [];
+  let resize;
+  class Observer {
+    constructor(callback) { resize = callback; }
+    observe() {}
+    disconnect() { calls.push("desconectou"); }
+  }
+  const map = {
+    invalidateSize() { calls.push("redimensionou"); },
+    fitBounds(points) { calls.push(points); },
+    remove() { calls.push("removeu"); },
+  };
+  const element = { hidden: true, clientWidth: 0 };
+  const leaflet = {
+    map: () => map,
+    layerGroup: () => ({ addTo: () => ({ clearLayers() {} }) }),
+    marker: () => ({ addTo() {} }),
+  };
+  const view = createTrackingMap({ element, leaflet, setMessage() {}, tiles: { url: "" }, Observer });
+  const position = timedPosition(0, -46);
+  view.render({ latestPosition: position, periods: [] });
+  assert.deepEqual(calls, []);
+  element.clientWidth = 320;
+  resize();
+  assert.deepEqual(calls, ["redimensionou", [[-23, -46]]]);
+  element.clientWidth = 500;
+  resize();
+  assert.deepEqual(calls, ["redimensionou", [[-23, -46]], "redimensionou"]);
+  view.clear();
+  resize();
+  assert.deepEqual(calls.slice(-2), ["desconectou", "removeu"]);
 });

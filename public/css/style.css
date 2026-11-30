@@ -1252,3 +1252,34 @@ a:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+.mobile-login { display: none; }
+
+.company-registration .auth-presentation {
+  background: linear-gradient(160deg, #1d3858, #14243a);
+  gap: 22px;
+}
+.company-registration .auth-logo {
+  position: relative;
+  inset: auto;
+  align-self: center;
+  width: min(100%, 170px);
+  height: auto;
+  margin: 0;
+}
+.company-registration .auth-logo img {
+  width: 100%;
+  height: auto;
+  filter: none;
+}
+.company-terms {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+@media (max-width: 680px) {
+  .main-nav .mobile-login { display: block; }
+  .company-registration .auth-presentation { gap: 14px; min-height: auto; }
+  .company-registration .auth-logo { width: min(100%, 122px); }
+}

@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="../css/style.css" />
     <script src="../js/script.js" defer></script>
   </head>
-  <body class="auth-page" data-page="empresa">
+  <body class="auth-page company-registration" data-page="empresa">
     <a class="skip-link" href="#formulario">Ir para o formulário</a>
     <main class="auth-layout courier-layout">
       <section class="auth-panel auth-presentation" aria-label="Apresentação para empresas">
@@ -18,8 +18,8 @@
         </a>
         <div>
           <p class="eyebrow eyebrow-light">EMPRESA PARTICIPANTE</p>
-          <h1>Gerencie seus produtos e entregas</h1>
-          <p>Cadastre o estabelecimento e o primeiro usuário responsável pela operação.</p>
+          <h1>Faça parte do ERMES</h1>
+          <p>Cadastre sua empresa, gerencie seus produtos e organize suas entregas em uma única plataforma. Conecte seu negócio aos clientes e simplifique sua operação.</p>
         </div>
         <ul class="feature-list">
           <li><span>✓</span> Produtos com peso e disponibilidade</li>
@@ -33,7 +33,6 @@
             <a class="back-link" href="../index.html"><span aria-hidden="true">←</span> Voltar ao início</a>
             <p class="eyebrow">CADASTRO DE EMPRESA</p>
             <h2>Dados iniciais</h2>
-            <p>Esta etapa cria a empresa e um usuário responsável. O modelo definitivo de múltiplos usuários permanece pendente.</p>
           </div>
           <div class="form-message" data-form-message role="alert" hidden></div>
           <form class="form" id="company-register-form" novalidate>
@@ -103,9 +102,9 @@
                 </div>
               </div>
             </div>
-            <label class="checkbox-label terms-label" for="company-terms">
+            <label class="checkbox-label terms-label company-terms" for="company-terms">
               <input id="company-terms" name="terms" type="checkbox" required />
-              <span>Declaro que os dados são verdadeiros e aceito os termos deste projeto acadêmico.</span>
+              <span>Confirmo que as informações fornecidas são verdadeiras e declaro que aceito os termos deste projeto acadêmico.</span>
             </label>
             <button class="button button-dark button-full button-large" type="submit" data-submit-button>
               <span>Cadastrar empresa</span><span class="button-loader" aria-hidden="true"></span>
