@@ -89,20 +89,69 @@
   async function setupHome() {
     const menuButton = document.querySelector(".menu-toggle");
     const menu = document.querySelector(".main-nav");
-    menuButton?.addEventListener("click", () => {
-      const open = menuButton.getAttribute("aria-expanded") === "true";
-      menuButton.setAttribute("aria-expanded", String(!open));
-      menuButton.setAttribute("aria-label", open ? "Abrir menu" : "Fechar menu");
-      menu?.classList.toggle("open", !open);
-      document.body.classList.toggle("menu-open", !open);
+    const setMenu = (open) => {
+      menuButton.setAttribute("aria-expanded", String(open));
+      menuButton.setAttribute("aria-label", open ? "Fechar menu" : "Abrir menu");
+      menu?.classList.toggle("open", open);
+      document.body.classList.toggle("menu-open", open);
+    };
+    menuButton?.addEventListener("click", () => setMenu(menuButton.getAttribute("aria-expanded") !== "true"));
+    menu?.addEventListener("click", (event) => {
+      if (event.target.closest("a")) setMenu(false);
     });
 
-    const { user } = await api("/api/auth/me").catch(() => ({ user: null }));
     const actions = document.querySelector("[data-auth-actions]");
-    if (user && actions) {
-      const firstName = user.fullName.split(/\s+/)[0];
-      actions.innerHTML = `<span class="user-greeting">Olá, ${escapeHtml(firstName)}</span><a class="button button-dark button-small" href="pages/painel.html">Meu painel</a>`;
+    const mobileAction = document.querySelector("[data-mobile-auth-action]");
+    const guestActions = actions.innerHTML;
+    // Dá tempo para o POST e o aviso entre abas sem prolongar a espera se a aba for fechada.
+    const logoutGraceMs = 5_000;
+    let sessionRequest = 0;
+    let logoutDeadline = 0;
+    let logoutTimer;
+    function renderSession(user) {
+      const destination = user ? "pages/painel.html" : "pages/login.html";
+      const label = user ? "Meu painel" : "Entrar";
+      const firstName = user?.fullName.split(/\s+/)[0];
+      const header = user
+        ? `<span class="user-greeting">Olá, ${escapeHtml(firstName)}</span><a class="button button-dark button-small" href="${destination}">${label}</a>`
+        : guestActions;
+      if (actions.innerHTML !== header) actions.innerHTML = header;
+      mobileAction.setAttribute("href", destination);
+      mobileAction.textContent = label;
     }
+    function clearLogoutTimer() {
+      window.clearTimeout(logoutTimer);
+      logoutTimer = undefined;
+    }
+    async function refreshSession() {
+      clearLogoutTimer();
+      const remaining = logoutDeadline - performance.now();
+      if (remaining > 0) {
+        if (!document.hidden) {
+          logoutTimer = window.setTimeout(() => {
+            logoutTimer = undefined;
+            if (!document.hidden) refreshSession();
+          }, remaining);
+        }
+        return;
+      }
+      logoutDeadline = 0;
+      const request = ++sessionRequest;
+      const { user } = await api("/api/auth/me", { cache: "no-store" }).catch(() => ({ user: null }));
+      if (request === sessionRequest) renderSession(user);
+    }
+
+    const { createSessionEvents } = await import("./session-events.js");
+    const sessionEvents = createSessionEvents({ browser: window, onRestore: refreshSession });
+    sessionEvents.subscribe((kind) => {
+      sessionRequest += 1;
+      logoutDeadline = kind === "logout-start" ? performance.now() + logoutGraceMs : 0;
+      renderSession(null);
+      refreshSession();
+    });
+    window.addEventListener("pagehide", clearLogoutTimer);
+    window.addEventListener("focus", refreshSession);
+    await refreshSession();
   }
 
   function escapeHtml(value) {

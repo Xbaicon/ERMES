@@ -1,3 +1,4 @@
+import { orderStatusLabel } from "./presentation.js";
 const WEIGHT_LIMIT_KG = 12;
 
 function validPositiveInteger(value) {
@@ -166,7 +167,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
       <button class="catalog-company-button${draft.id === selectedId() ? " selected" : ""}" type="button"
               data-client-draft-id="${draft.id}" aria-pressed="${draft.id === selectedId()}"
               ${busy() ? "disabled" : ""}>
-        <span>Pedido #${draft.id} · ${escapeHtml(draft.company.name)} · ${escapeHtml(draft.officialStatus || 'EM_MONTAGEM')}${draft.rejection ? ` · ${escapeHtml(draft.rejection.reason)}` : ''}</span>
+        <span>Pedido #${draft.id} · ${escapeHtml(draft.company.name)} · ${escapeHtml(orderStatusLabel(draft.officialStatus || 'EM_MONTAGEM'))}${draft.rejection ? ` · ${escapeHtml(draft.rejection.reason)}` : ''}</span>
         <small>${draft.itemCount} item(ns) · ${money(draft.itemsTotalCents)} · ${draft.weightKg.toLocaleString("pt-BR")} kg</small>
       </button>`).join("");
     reloadButton.disabled = busy();
@@ -186,7 +187,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     const lines = editor.lines();
     const totals = editor.totals();
     const exceedsLimit = totals.weightKg > WEIGHT_LIMIT_KG + Number.EPSILON * WEIGHT_LIMIT_KG;
-    title.textContent = `Pedido #${editor.id} · ${editor.officialStatus}`;
+    title.textContent = `Pedido #${editor.id} · ${orderStatusLabel(editor.officialStatus)}`;
     company.textContent = editor.company.name;
     address.textContent = formatAddress(editor.destinationSnapshot);
     recipient.textContent = editor.recipientSnapshot.type === "self"
@@ -259,6 +260,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     detail.hidden = false;
     detail.setAttribute("aria-busy", "true");
     saveButton.disabled = true;
+    if (submitButton) submitButton.disabled = true;
     title.textContent = `Carregando pedido #${orderId}…`;
     itemsContainer.innerHTML = "";
     products.innerHTML = "";
@@ -288,6 +290,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     } finally {
       detailLoading = false;
       detail.setAttribute("aria-busy", "false");
+      if (submitButton) submitButton.disabled = saveButton.disabled || busy();
       renderList();
     }
   }
@@ -344,6 +347,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
         setStatus(editorStatus, "Este pedido n\u00e3o est\u00e1 mais dispon\u00edvel para edi\u00e7\u00e3o.", "error");
         setStatus(productsStatus, "A edi\u00e7\u00e3o foi encerrada pela confirma\u00e7\u00e3o comercial.");
         saveButton.disabled = true;
+        if (submitButton) submitButton.disabled = true;
         saveButton.textContent = "Edi\u00e7\u00e3o indispon\u00edvel";
         renderList();
         showMessage(message, "A empresa confirmou este pedido. Os itens n\u00e3o podem mais ser alterados.");

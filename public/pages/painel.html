@@ -13,24 +13,29 @@
     <script src="../js/painel.js" type="module"></script>
   </head>
   <body class="dashboard-page">
-    <header class="dashboard-header">
-      <a class="brand" href="../index.html"><img src="../assets/images/ermes-logo.png" alt="" /><span>ERMES</span></a>
-      <div class="dashboard-user"><span data-user-name>Carregando…</span><button class="button button-outline button-small" data-logout>Sair</button></div>
-    </header>
-    <main class="dashboard-main">
-      <section class="dashboard-hero">
-        <p class="eyebrow" data-role-label>PAINEL</p>
-        <h1 data-dashboard-title>Bem-vindo ao ERMES</h1>
-        <p data-dashboard-description>Carregando os recursos disponíveis para seu perfil.</p>
-      </section>
+    <a class="skip-link" href="#conteudo-painel">Ir para o conteúdo</a>
+    <div class="dashboard-shell">
+      <aside class="dashboard-sidebar" aria-label="Menu do painel">
+        <div class="dashboard-sidebar-header">
+          <a class="dashboard-brand" href="../index.html" aria-label="ERMES Delivery — início">
+            <img src="../assets/images/ermes-logo.png" alt="ERMES Delivery" width="585" height="426" />
+          </a>
+          <button class="button dashboard-toggle" type="button" data-dashboard-toggle aria-expanded="false" aria-controls="dashboard-navigation">Menu</button>
+        </div>
+        <div class="dashboard-navigation" id="dashboard-navigation">
+          <nav aria-label="Seções do painel" data-dashboard-menu></nav>
+          <button class="button dashboard-logout" type="button" data-logout>Sair</button>
+        </div>
+      </aside>
+      <main class="dashboard-main" id="conteudo-painel" tabindex="-1">
+        <header class="dashboard-header">
+          <p class="dashboard-profile" data-role-label>Painel</p>
+          <span class="dashboard-user" data-user-name>Carregando…</span>
+        </header>
+        <h1 class="dashboard-title" data-dashboard-title tabindex="-1">Carregando painel…</h1>
 
-      <div class="status-banner" role="status">
-        <strong data-baseline-label>Baseline em estabilização</strong>
-        <span>Esta é uma fundação executável. Funcionalidades ainda pendentes na especificação não foram presumidas.</span>
-      </div>
-
-      <section class="dashboard-section" data-company-panel data-company-admin hidden>
-        <div class="section-title"><div><p class="eyebrow">FRETE</p><h2>Parâmetros tarifários</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="company-frete" data-company-panel data-company-admin hidden>
+        <div class="section-title"><div><h2>Parâmetros tarifários</h2></div></div>
         <form class="dashboard-card form" data-freight-config-form>
           <p class="form-copy">Configure as taxas aplicadas ao peso, à distância e ao tempo estimado. O limite máximo por pedido é fixo em 12 kg.</p>
           <div class="form-grid three-columns">
@@ -46,9 +51,9 @@
         </form>
       </section>
 
-      <section class="dashboard-section" data-company-panel data-order-chat-panel="company" hidden>
+      <section class="dashboard-section" data-dashboard-section="company-chat" data-company-panel data-order-chat-panel="company" hidden>
         <div class="section-title">
-          <div><p class="eyebrow">CHAT</p><h2>Conversas por Pedido</h2></div>
+          <div><h2>Conversas por Pedido</h2></div>
           <button class="button button-outline button-small" type="button" data-chat-reload>Recarregar</button>
         </div>
         <div class="dashboard-grid chat-layout">
@@ -72,9 +77,9 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-company-panel hidden>
+      <section class="dashboard-section" data-dashboard-section="company-pedidos" data-company-panel hidden>
         <div class="section-title">
-          <div><p class="eyebrow">PEDIDOS</p><h2>Pedidos aguardando confirmação</h2></div>
+          <div><h2>Pedidos aguardando confirmação</h2></div>
           <button class="button button-outline button-small" type="button" data-company-drafts-reload>Recarregar lista</button>
         </div>
         <div class="form-message" data-company-draft-message role="status" aria-live="polite" hidden></div>
@@ -98,8 +103,8 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-company-panel hidden>
-        <div class="section-title"><div><p class="eyebrow">CATÁLOGO</p><h2>Produtos</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="company-catalogo" data-company-panel hidden>
+        <div class="section-title"><div><h2>Produtos</h2></div></div>
         <div class="dashboard-grid two-columns">
           <form class="dashboard-card form" data-product-form data-company-admin>
             <h3>Novo produto</h3>
@@ -116,8 +121,8 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-company-panel data-company-admin hidden>
-        <div class="section-title"><div><p class="eyebrow">EQUIPE</p><h2>Motoboys vinculados</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="company-motoboys" data-company-panel data-company-admin hidden>
+        <div class="section-title"><div><h2>Motoboys vinculados</h2></div></div>
         <div class="dashboard-grid two-columns">
           <form class="dashboard-card form" data-courier-form>
             <h3>Novo motoboy</h3>
@@ -137,12 +142,12 @@
             <div class="form-message" data-courier-message hidden></div>
             <button class="button button-dark" type="submit">Vincular motoboy</button>
           </form>
-          <div class="dashboard-card"><h3>Equipe cadastrada</h3><div class="item-list" data-couriers-list></div></div>
+          <div class="dashboard-card"><h3>Motoboys cadastrados</h3><div class="item-list" data-couriers-list></div></div>
         </div>
       </section>
 
-      <section class="dashboard-section" data-company-panel data-company-admin hidden>
-        <div class="section-title"><div><p class="eyebrow">USUÁRIOS</p><h2>Equipe interna</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="company-usuarios" data-company-panel data-company-admin hidden>
+        <div class="section-title"><div><h2>Usuários da empresa</h2></div></div>
         <div class="dashboard-grid two-columns">
           <form class="dashboard-card form" data-company-user-form>
             <h3>Novo usuário</h3>
@@ -157,8 +162,8 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-delivery-panel="company" hidden>
-        <div class="section-title"><div><p class="eyebrow">ENTREGAS</p><h2>Acompanhamento operacional</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
+      <section class="dashboard-section" data-delivery-panel="company" data-dashboard-section="company-entregas" hidden>
+        <div class="section-title"><div><h2>Acompanhamento operacional</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
         <div class="form-message" data-delivery-message role="status" aria-live="polite" hidden></div>
         <div class="dashboard-grid client-drafts">
           <div class="dashboard-card">
@@ -172,35 +177,53 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-courier-panel hidden>
-        <div class="dashboard-card availability-card">
-          <div><p class="eyebrow">DISPONIBILIDADE</p><h2 data-availability-title>Você está offline</h2><p>Somente motoboys online e sem entrega ativa poderão aceitar uma entrega.</p></div>
-          <button class="button button-dark button-large" data-availability-toggle>Ficar online</button>
-        </div>
-      </section>
-
-      <section class="dashboard-section" data-delivery-panel="courier" hidden>
-        <div class="section-title"><div><p class="eyebrow">ENTREGAS</p><h2>Jornada operacional</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
-        <div class="form-message" data-delivery-message role="status" aria-live="polite" hidden></div>
-        <div class="dashboard-grid client-drafts">
-          <div class="dashboard-card">
-            <h3>Entrega atual e disponíveis</h3>
-            <div class="catalog-company-list draft-list" data-delivery-list></div>
+      <div data-delivery-panel="courier" hidden>
+        <section class="dashboard-section" data-dashboard-section="courier-visao-geral" hidden>
+          <div class="dashboard-card availability-card">
+            <div><h2>Disponibilidade</h2><p data-availability-title>Consultando disponibilidade…</p></div>
+            <button class="button button-dark" type="button" data-availability-toggle disabled>Carregando…</button>
           </div>
+          <p class="form-message" data-availability-message role="status" hidden></p>
+          <div class="dashboard-grid overview-metrics">
+            <div class="dashboard-card"><p class="form-copy">Entregas concluídas</p><strong data-courier-completed>—</strong></div>
+            <div class="dashboard-card"><p class="form-copy">Remuneração registrada</p><strong data-courier-earnings>—</strong></div>
+          </div>
+          <div class="dashboard-card overview-current">
+            <h2>Entrega atual</h2>
+            <p class="form-copy" data-courier-current-summary>Consultando Entrega atual…</p>
+            <button class="button button-outline" type="button" data-dashboard-target="courier-atual" data-courier-current-link hidden>Abrir Entrega</button>
+          </div>
+        </section>
+
+        <section class="dashboard-section" data-dashboard-section="courier-atual" hidden>
+          <div class="section-title"><div><h2>Jornada operacional</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
+          <div class="form-message" data-delivery-message role="status" hidden></div>
+          <p class="empty-copy" data-courier-current-empty>Consultando Entrega atual…</p>
           <div class="dashboard-card draft-editor" data-delivery-card hidden>
             <div data-delivery-detail hidden></div>
             <section class="delivery-tracking" data-delivery-tracking hidden></section>
           </div>
-        </div>
-        <div class="dashboard-card" data-courier-financial><h3>Remunerações registradas</h3><p class="empty-copy">Carregando informações financeiras.</p></div>
-        <div class="dashboard-card" data-courier-history>
-          <h3>Histórico operacional</h3>
-          <p class="empty-copy">Carregando participações anteriores.</p>
-        </div>
-      </section>
+        </section>
 
-      <section class="dashboard-section" data-delivery-panel="client" hidden>
-        <div class="section-title"><div><p class="eyebrow">ENTREGAS</p><h2>Acompanhe seus pedidos</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
+        <section class="dashboard-section" data-dashboard-section="courier-disponiveis" hidden>
+          <div class="section-title"><h2>Entregas para aceitar</h2><button class="button button-outline button-small" type="button" data-courier-reload>Recarregar</button></div>
+          <div class="form-message" data-courier-available-message role="status" hidden></div>
+          <div class="dashboard-grid courier-available-list" data-delivery-list><p class="empty-copy">Carregando Entregas…</p></div>
+        </section>
+
+        <section class="dashboard-section" data-dashboard-section="courier-historico" hidden>
+          <div class="dashboard-card" data-courier-history>
+            <p class="empty-copy">Carregando histórico operacional…</p>
+          </div>
+        </section>
+
+        <section class="dashboard-section" data-dashboard-section="courier-remuneracoes" hidden>
+          <div class="dashboard-card" data-courier-financial><p class="empty-copy">Carregando informações financeiras…</p></div>
+        </section>
+      </div>
+
+      <section class="dashboard-section" data-delivery-panel="client" data-dashboard-section="client-entregas" hidden>
+        <div class="section-title"><div><h2>Acompanhe seus pedidos</h2></div><button class="button button-outline button-small" type="button" data-delivery-reload>Recarregar</button></div>
         <div class="form-message" data-delivery-message role="status" aria-live="polite" hidden></div>
         <div class="dashboard-grid client-drafts">
           <div class="dashboard-card">
@@ -214,9 +237,9 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-client-panel data-order-chat-panel="client" hidden>
+      <section class="dashboard-section" data-dashboard-section="client-chat" data-order-chat-panel="client" hidden>
         <div class="section-title">
-          <div><p class="eyebrow">CHAT</p><h2>Conversas por Pedido</h2></div>
+          <div><h2>Conversas por Pedido</h2></div>
           <button class="button button-outline button-small" type="button" data-chat-reload>Recarregar</button>
         </div>
         <div class="dashboard-grid chat-layout">
@@ -240,9 +263,9 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-client-panel hidden>
+      <section class="dashboard-section" data-dashboard-section="client-pagamento" hidden>
         <div class="section-title">
-          <div><p class="eyebrow">PAGAMENTO</p><h2>Pedidos confirmados</h2></div>
+          <div><h2>Pedidos confirmados</h2></div>
           <button class="button button-outline button-small" type="button" data-client-payments-reload>Recarregar lista</button>
         </div>
         <div class="form-message" data-client-payment-message role="status" aria-live="polite" hidden></div>
@@ -264,17 +287,20 @@
               <span>Subtotal dos itens: <strong data-client-payment-subtotal>R$ 0,00</strong></span>
               <span>Frete: <strong data-client-payment-freight>Ainda não definido</strong></span>
             </div>
-            <p class="form-copy">Este pagamento é uma confirmação simulada do protótipo acadêmico. Não há cobrança real, cartão, Pix ou gateway. Se o frete ainda não estiver definido, ele permanece pendente e não é tratado como gratuito.</p>
+            <p class="form-copy">Pagamento simulado, sem cobrança real por cartão, Pix ou outro meio. Se o frete ainda não estiver definido, ele permanece pendente.</p>
             <p class="form-copy">Pedidos confirmados são somente leitura. O pagamento garante uma entrega disponível; o código permanece acessível ao cliente no acompanhamento enquanto puder ser usado.</p>
             <button class="button button-dark" type="button" data-client-payment-pay hidden>Confirmar pagamento simulado</button>
           </div>
         </div>
       </section>
 
-      <section class="dashboard-section" data-client-panel hidden>
+      <section class="dashboard-section" data-dashboard-section="client-pedidos" hidden>
         <div class="section-title">
-          <div><p class="eyebrow">PEDIDOS</p><h2>Rascunhos</h2></div>
-          <button class="button button-outline button-small" type="button" data-client-drafts-reload>Recarregar lista</button>
+          <div><h2>Rascunhos</h2></div>
+          <div class="section-actions">
+            <button class="button button-outline button-small" type="button" data-dashboard-target="client-catalogo">Novo pedido</button>
+            <button class="button button-outline button-small" type="button" data-client-drafts-reload>Recarregar lista</button>
+          </div>
         </div>
         <div class="dashboard-grid client-drafts">
           <div class="dashboard-card">
@@ -303,8 +329,8 @@
         </div>
       </section>
 
-      <section class="dashboard-section" data-client-panel hidden>
-        <div class="section-title"><div><p class="eyebrow">CATÁLOGO</p><h2>Empresas e produtos</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="client-catalogo" hidden>
+        <div class="section-title"><div><h2>Empresas e produtos</h2></div></div>
         <div class="dashboard-grid client-catalog">
           <div class="dashboard-card">
             <h3>Empresas disponíveis</h3>
@@ -312,11 +338,18 @@
             <div class="catalog-company-list" data-client-companies-list aria-label="Empresas disponíveis"></div>
           </div>
           <div class="dashboard-card" aria-labelledby="client-products-title">
-            <h3 id="client-products-title" data-client-products-title>Selecione uma empresa</h3>
+            <div class="section-title catalog-heading">
+              <h3 id="client-products-title" data-client-products-title>Selecione uma empresa</h3>
+              <button class="button button-outline button-small" type="button" data-dashboard-target="client-carrinho">Abrir carrinho</button>
+            </div>
             <p class="catalog-status" data-client-products-status role="status" aria-live="polite">Escolha uma empresa para consultar seus produtos disponíveis.</p>
             <div class="catalog-product-grid" data-client-products-list></div>
           </div>
         </div>
+
+      </section>
+
+      <section class="dashboard-section" data-dashboard-section="client-carrinho" hidden>
         <div class="dashboard-card client-cart" aria-labelledby="client-cart-title">
           <div class="cart-heading">
             <div><h3 id="client-cart-title">Seu carrinho</h3><p class="form-copy" data-client-cart-company>Nenhuma empresa selecionada para o carrinho.</p></div>
@@ -363,12 +396,12 @@
           </div>
           <p class="form-copy">Limite de 12 kg por pedido. Subtotal e peso exibidos são uma prévia; o servidor recalcula com os dados atuais ao criar o pedido. Frete ainda não é calculado.</p>
           <div class="form-message" data-client-cart-message role="status" aria-live="polite" hidden></div>
-          <button class="button button-dark" type="button" data-client-cart-submit disabled>Criar pedido draft</button>
+          <button class="button button-dark" type="button" data-client-cart-submit disabled>Criar pedido em rascunho</button>
         </div>
       </section>
 
-      <section class="dashboard-section" data-client-panel hidden>
-        <div class="section-title"><div><p class="eyebrow">SEUS DADOS</p><h2>Endereço padrão</h2></div></div>
+      <section class="dashboard-section" data-dashboard-section="client-endereco" hidden>
+        <div class="section-title"><div><h2>Endereço padrão</h2></div></div>
         <form class="dashboard-card form address-form" data-default-address-form>
           <p class="form-copy">Cadastre o endereço usado como padrão. Você poderá substituí-lo integralmente pelo mesmo formulário.</p>
           <div class="form-grid">
@@ -387,9 +420,11 @@
           <p class="form-copy">O endereço é salvo conforme informado, sem consulta de CEP, geocodificação ou validação em serviços externos.</p>
           <div class="form-message" data-default-address-message role="status" aria-live="polite" hidden></div>
           <button class="button button-dark" type="submit" data-default-address-submit disabled>Carregando endereço…</button>
+          <button class="button button-outline" type="button" data-dashboard-target="client-carrinho">Definir outro destino no carrinho</button>
         </form>
       </section>
-    </main>
+      </main>
+    </div>
     <div class="toast-region" aria-live="polite" aria-atomic="true"></div>
   </body>
 </html>

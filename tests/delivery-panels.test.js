@@ -77,6 +77,8 @@ test("histórico do motoboy fica acessível offline sem reabrir dados geográfic
     history.listener("click")({ target: { closest: () => ({ dataset: { historyId: "27" } }) } });
     assert.match(history.innerHTML, /Resultado da participação:<\/strong> Concluída/);
     assert.match(history.innerHTML, /Empresa &lt;B&gt;/);
+    assert.match(history.innerHTML, /Entrega concluída/);
+    assert.doesNotMatch(history.innerHTML, /delivery_completed/);
     assert.match(history.innerHTML, /R\$\u00a07,01/);
     assert.doesNotMatch(history.innerHTML, /tracking|latitude|longitude|Empresa <B>/);
   } finally { globalThis.document = originalDocument; }
@@ -103,7 +105,7 @@ async function renderedDelivery(role, selected) {
       escapeHtml: (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
       showMessage() {},
     });
-    elements.get("[data-delivery-list]").listener("click")({
+    if (role !== "courier") elements.get("[data-delivery-list]").listener("click")({
       target: { closest: () => ({ dataset: { deliveryId: String(selected.id) } }) },
     });
     await new Promise((resolve) => setImmediate(resolve));
@@ -213,13 +215,11 @@ test("motoboy offline visualiza a entrega disponível sem receber ação de acei
       escapeHtml: (value) => String(value),
       showMessage() {},
     });
-    elements.get("[data-delivery-list]").listener("click")({
-      target: { closest: () => ({ dataset: { deliveryId: "8" } }) },
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-    const html = elements.get("[data-delivery-detail]").innerHTML;
+    const html = elements.get("[data-delivery-list]").innerHTML;
+    assert.match(html, /Entrega #8/);
     assert.match(html, /Aceite indisponível/);
-    assert.match(html, /data-delivery-action="accept" disabled/);
+    assert.match(html, /data-delivery-action="accept"[^>]*disabled/);
+    assert.equal(elements.get("[data-delivery-detail]").hidden, true);
   } finally {
     globalThis.document = originalDocument;
   }
@@ -253,13 +253,9 @@ test("motoboy visualiza a própria atribuição e veículo depois do aceite", as
       escapeHtml: (value) => String(value),
       showMessage() {},
     });
-    elements.get("[data-delivery-list]").listener("click")({
-      target: { closest: () => ({ dataset: { deliveryId: "8" } }) },
-    });
-    await new Promise((resolve) => setImmediate(resolve));
     const html = elements.get("[data-delivery-detail]").innerHTML;
     assert.match(html, /Motoboy:<\/strong> Motoboy Teste/);
-    assert.match(html, /motorcycle · Moto vermelha · ABC1D23/);
+    assert.match(html, /Motocicleta · Moto vermelha · ABC1D23/);
     assert.doesNotMatch(html, /Ainda não atribuído/);
   } finally {
     globalThis.document = originalDocument;
@@ -290,7 +286,7 @@ test("falha da projeção financeira não bloqueia painel do motoboy e é escapa
     });
     assert.match(elements.get("[data-delivery-list]").innerHTML, /Entrega #8/);
     const financial = elements.get("[data-courier-financial]").innerHTML;
-    assert.match(financial, /R\$\u00a00,00/);
+    assert.doesNotMatch(financial, /R\$\u00a00,00/);
     assert.match(financial, /&lt;falha financeira&gt;/);
     assert.doesNotMatch(financial, /<falha financeira>/);
   } finally {

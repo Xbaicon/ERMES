@@ -93,8 +93,9 @@ test("painel conecta consulta e pagamento simulado dos pedidos confirmados", asy
   assert.match(html, /data-client-payment-detail aria-busy="false" hidden/);
   assert.match(html, /data-client-payment-title tabindex="-1"/);
   assert.match(html, /data-client-payment-pay hidden/);
-  assert.match(html, /pagamento . uma confirma..o simulada/i);
-  assert.match(html, /n.o h. cobran.a real, cart.o, Pix ou gateway/i);
+  assert.match(html, /pagamento simulado, sem cobran.a real/i);
+  assert.match(html, /se o frete ainda não estiver definido, ele permanece pendente/i);
+  assert.match(html, /sem cobran.a real por cart.o, Pix ou outro meio/i);
   assert.match(html, /pagamento garante uma entrega dispon.vel/i);
   assert.match(html, /c.digo permanece acess.vel ao cliente/i);
   assert.match(html, /data-delivery-panel="client"/);

@@ -1,3 +1,4 @@
+import { deliveryStatusLabel, formatDateTime, operationalEventLabel, vehicleLabel } from "./presentation.js";
 import { mountDeliveryTracking } from "./delivery-tracking-view.js";
 
 const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -14,15 +15,6 @@ export function formatMoney(cents) {
     .map((part) => part.type === "fraction" ? fraction : part.value).join("");
 }
 
-const labels = Object.freeze({
-  available: "Disponível", heading_to_pickup: "A caminho da coleta",
-  awaiting_pickup: "Aguardando coleta", in_transit: "Em transporte",
-  awaiting_confirmation: "Aguardando confirmação", returning: "Em retorno",
-  awaiting_return_confirmation: "Aguardando confirmação do retorno",
-  completed: "Finalizada", cancelled: "Cancelada", returned: "Retornada",
-  awaiting_revalidation: "Aguardando revalidação pela empresa",
-});
-
 function address(value = {}) {
   return [value.street, value.number, value.complement, value.neighborhood, value.city, value.state, value.postalCode]
     .filter(Boolean).join(", ");
@@ -31,8 +23,9 @@ function address(value = {}) {
 const pendingLabels = Object.freeze({
   freight_amount_unavailable: "O efeito sobre o frete aguarda um valor de frete legitimamente preservado.",
   freight_payment_reconciliation_required: "O frete preservado exige reconciliação com o histórico de pagamento.",
-  freight_distribution_rule_undefined: "A distribuição interna do frete permanece pendente na Baseline 0.1.",
-  client_cancellation_before_pickup_refund_rule_undefined: "A Baseline 0.1 não definiu o reembolso do cancelamento antes da coleta.",
+  freight_distribution_rule_undefined: "A divisão do frete deste cenário ainda não foi definida.",
+  confirmation_failure_classification_required: "O reembolso aguarda a classificação da falha de confirmação pela empresa.",
+  client_cancellation_before_pickup_refund_rule_undefined: "O histórico disponível não determina o reembolso deste cancelamento.",
 });
 const paymentStatusLabels = Object.freeze({
   pending: "Pendente", paid: "Pago",
@@ -45,7 +38,7 @@ function financialDetails(role, financial, money, escapeHtml) {
   if (!financial) return "";
   if (role === "client") {
     const paidFreight = financial.paidFreightCents === null
-      ? "frete sem valor preservado" : money(financial.paidFreightCents);
+      ? "sem valor preservado" : money(financial.paidFreightCents);
     const refunds = financial.refunds.length
       ? financial.refunds.map((entry) => `<li>${entry.component === "products" ? "Produtos" : "Frete"}: <strong>${money(entry.amountCents)}</strong></li>`).join("")
       : "<li>Nenhum reembolso registrado.</li>";
@@ -95,17 +88,17 @@ const participationLabels = Object.freeze({
 function operationalHistoryDetails(item, money, escapeHtml) {
   const result = participationLabels[item.participationResult] || "Participação registrada";
   const attempts = item.attempts.map((attempt) => `<li>Tentativa #${attempt.attemptNumber}: ${escapeHtml(attemptLabels[attempt.status] || attempt.status)}
-    · início ${escapeHtml(attempt.startedAt)}${attempt.endedAt ? ` · fim ${escapeHtml(attempt.endedAt)}` : ""}
-    ${attempt.endReason ? ` · motivo ${escapeHtml(attempt.endReason)}` : ""}</li>`).join("");
-  const events = item.events.map((event) => `<li>${escapeHtml(event.eventType)} · ${escapeHtml(event.occurredAt)}</li>`).join("");
-  const entries = item.financial.entries.map((entry) => `<li>${money(entry.amountCents)} · ${escapeHtml(entry.reason)} · ${escapeHtml(entry.occurredAt)}</li>`).join("");
+    · início ${escapeHtml(formatDateTime(attempt.startedAt))}${attempt.endedAt ? ` · fim ${escapeHtml(formatDateTime(attempt.endedAt))}` : ""}
+    ${attempt.endReason ? ` · motivo ${escapeHtml(operationalEventLabel(attempt.endReason, "Encerramento registrado"))}` : ""}</li>`).join("");
+  const events = item.events.map((event) => `<li>${escapeHtml(operationalEventLabel(event.eventType))} · ${escapeHtml(formatDateTime(event.occurredAt))}</li>`).join("");
+  const entries = item.financial.entries.map((entry) => `<li>${money(entry.amountCents)} · ${escapeHtml(operationalEventLabel(entry.reason, "Lançamento registrado"))} · ${escapeHtml(formatDateTime(entry.occurredAt))}</li>`).join("");
   return `<h4>Entrega #${item.deliveryId} · Pedido #${item.orderId}</h4>
     <p class="form-copy">Empresa: ${escapeHtml(item.companyName)}</p>
     <p class="form-copy"><strong>Resultado da participação:</strong> ${escapeHtml(result)}</p>
     <h5>Minhas tentativas</h5><ul>${attempts || "<li>Nenhuma coleta nesta participação.</li>"}</ul>
     <h5>Meus eventos operacionais</h5><ul>${events}</ul>
     <h5>Remuneração registrada</h5><ul>${entries || "<li>Nenhuma parcela registrada.</li>"}</ul>
-    <p class="form-copy"><strong>Total registrado:</strong> ${money(item.financial.totalReceivedCents)}</p>`;
+    ${entries ? `<p class="form-copy"><strong>Total registrado:</strong> ${money(item.financial.totalReceivedCents)}</p>` : ""}`;
 }
 
 const adjustmentLabels = {
@@ -165,7 +158,7 @@ function actions(role, delivery, courierCanAccept) {
     in_transit: ["arrive-destination", "Registrar chegada ao destino"],
     returning: ["report-return", "Registrar devolução à empresa"],
   }[delivery.status];
-  let html = simple ? `<button class="button button-dark button-small" data-delivery-action="${simple[0]}" ${delivery.status === "available" && !courierCanAccept ? "disabled" : ""}>${simple[1]}</button>` : "";
+  let html = simple ? `<button class="button button-dark button-small" type="button" data-delivery-action="${simple[0]}" ${simple[0] === "accept" ? `data-available-id="${delivery.id}"` : ""} ${delivery.status === "available" && !courierCanAccept ? "disabled" : ""}>${simple[1]}</button>` : "";
   if (["heading_to_pickup", "awaiting_pickup", "in_transit", "awaiting_confirmation"].includes(delivery.status)) {
     html += '<input data-delivery-failure-reason aria-label="Motivo da falha" placeholder="Motivo da falha" maxlength="500" />'
       + '<button class="button button-outline button-small" data-delivery-action="fail">Registrar falha</button>';
@@ -183,7 +176,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   money = formatMoney }) {
   const panel = document.querySelector(`[data-delivery-panel="${role}"]`);
   if (!panel) return;
-  panel.hidden = false;
+  if (role === "courier") panel.hidden = false;
   const list = panel.querySelector("[data-delivery-list]");
   const detail = panel.querySelector("[data-delivery-detail]");
   const card = panel.querySelector("[data-delivery-card]");
@@ -193,6 +186,13 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   const reload = panel.querySelector("[data-delivery-reload]");
   const courierFinancial = panel.querySelector("[data-courier-financial]");
   const courierHistory = panel.querySelector("[data-courier-history]");
+  const availableMessage = panel.querySelector("[data-courier-available-message]");
+  const currentEmpty = panel.querySelector("[data-courier-current-empty]");
+  const currentSummary = panel.querySelector("[data-courier-current-summary]");
+  const currentLink = panel.querySelector("[data-courier-current-link]");
+  const completedMetric = panel.querySelector("[data-courier-completed]");
+  const earningsMetric = panel.querySelector("[data-courier-earnings]");
+  let accepting = false;
   let historicalDeliveries = [];
   let selectedHistoryId = null;
   let deliveries = [];
@@ -229,10 +229,20 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   }
 
   const renderList = () => {
+    if (role === "courier") {
+      list.innerHTML = deliveries.length ? deliveries.map((delivery) => `
+        <article class="dashboard-card available-card">
+          <h3>Entrega #${delivery.id} · Pedido #${delivery.orderId}</h3>
+          <p class="form-copy">${escapeHtml(delivery.company.name)}</p>
+          ${delivery.pickupAddress && address(delivery.pickupAddress) ? `<p class="form-copy">Coleta: ${escapeHtml(address(delivery.pickupAddress))}</p>` : ""}
+          ${actions(role, delivery, courierCanAccept && !accepting)}
+        </article>`).join("") : '<p class="empty-copy">Nenhuma Entrega disponível no momento.</p>';
+      return;
+    }
     list.innerHTML = deliveries.length ? deliveries.map((delivery) => `
       <button class="catalog-company-button" type="button" data-delivery-id="${delivery.id}">
         <span>Entrega #${delivery.id} · Pedido #${delivery.orderId}</span>
-        <small>${escapeHtml(labels[delivery.status] || delivery.status)}</small>
+        <small>${escapeHtml(deliveryStatusLabel(delivery.status, delivery.officialStatus))}</small>
       </button>`).join("") : '<p class="empty-copy">Nenhuma entrega para acompanhar.</p>';
   };
   function renderOperationalHistory() {
@@ -250,6 +260,14 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   });
   const renderDetail = (accepted = false) => {
     if (card) card.hidden = !selected;
+    if (currentEmpty) {
+      currentEmpty.hidden = Boolean(selected);
+      currentEmpty.textContent = "Nenhuma Entrega em andamento.";
+      currentSummary.textContent = selected
+        ? `Entrega #${selected.id} · ${deliveryStatusLabel(selected.status, selected.officialStatus)}`
+        : "Nenhuma Entrega em andamento.";
+      currentLink.hidden = !selected;
+    }
     syncTracking(accepted);
     syncNotice();
     if (!selected) { detail.hidden = true; return; }
@@ -257,7 +275,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     const events = selected.events || [];
     detail.innerHTML = `
       <h3>Entrega #${selected.id}</h3>
-      <p class="catalog-status success"><strong>${escapeHtml(labels[selected.status] || selected.status)}</strong></p>
+      <p class="catalog-status success"><strong>${escapeHtml(deliveryStatusLabel(selected.status, selected.officialStatus))}</strong></p>
       <p class="form-copy"><strong>Pedido:</strong> #${selected.orderId} · <strong>Empresa:</strong> ${escapeHtml(selected.company.name)}</p>
       ${selected.destination ? `<p class="form-copy"><strong>Destino:</strong> ${escapeHtml(address(selected.destination))}</p>` : ""}
       ${role === "courier" && selected.pickupAddress && address(selected.pickupAddress) ? `<p class="form-copy"><strong>Ponto de coleta / devolução:</strong> ${escapeHtml(address(selected.pickupAddress))}</p>` : ""}
@@ -265,7 +283,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
         ? `Próprio cliente: ${selected.recipient.name}` : `Outra pessoa: ${selected.recipient.name}`)}</p>` : ""}
       ${selected.client ? `<p class="form-copy"><strong>Cliente:</strong> ${escapeHtml(selected.client.fullName)}${selected.client.phone ? ` · ${escapeHtml(selected.client.phone)}` : ""}</p>` : ""}
       <p class="form-copy"><strong>Motoboy:</strong> ${escapeHtml(selected.courier?.fullName || "Ainda não atribuído")}</p>
-      ${selected.courier ? `<p class="form-copy"><strong>Veículo:</strong> ${escapeHtml([selected.courier.vehicleType, selected.courier.vehicleIdentifier, selected.courier.plate].filter(Boolean).join(" · "))}</p>` : ""}
+      ${selected.courier ? `<p class="form-copy"><strong>Veículo:</strong> ${escapeHtml([vehicleLabel(selected.courier.vehicleType), selected.courier.vehicleIdentifier, selected.courier.plate].filter(Boolean).join(" · "))}</p>` : ""}
       ${selected.confirmationCode ? `<p class="confirmation-code"><strong>Código de confirmação:</strong> <code>${escapeHtml(selected.confirmationCode)}</code></p>` : ""}
       ${commercialDetails(role, selected.commercial, money, escapeHtml)}
       ${financialDetails(role, selected.financial, money, escapeHtml)}
@@ -274,7 +292,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       <div data-adjustment-editor></div>
       ${selected.status === "awaiting_revalidation" ? '<p class="form-copy">Retorno recebido. A empresa precisa verificar a viabilidade e autorizar a liberação.</p>' : ""}
       <h4>Histórico</h4>
-      <ol class="delivery-events">${events.map((item) => `<li><strong>${escapeHtml(item.eventType)}</strong><small>${escapeHtml(item.occurredAt)}</small></li>`).join("")}</ol>`;
+      <ol class="delivery-events">${events.map((item) => `<li><strong>${escapeHtml(operationalEventLabel(item.eventType))}</strong><small>${escapeHtml(formatDateTime(item.occurredAt))}</small></li>`).join("")}</ol>`;
     if (pendingOperations.has(selected.id)) {
       detail.querySelectorAll("[data-delivery-action]").forEach((button) => { button.disabled = true; });
     }
@@ -296,25 +314,32 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       ]);
       if (version !== loadVersion) return;
       historicalDeliveries = operationalHistory?.deliveries || [];
+      if (completedMetric) completedMetric.textContent = operationalHistory?.unavailableMessage
+        ? "Indisponível"
+        : String(historicalDeliveries.filter(({ participationResult }) => participationResult === "completed").length);
+      const financialEntries = Array.isArray(earnings?.entries) ? earnings.entries : [];
+      if (earningsMetric) earningsMetric.textContent = earnings?.unavailableMessage ? "Indisponível"
+        : financialEntries.length ? money(earnings.totalReceivedCents) : "Sem registros";
       if (courierHistory) {
         renderOperationalHistory();
         if (operationalHistory?.unavailableMessage) courierHistory.innerHTML +=
           `<p class="empty-copy">Histórico indisponível: ${escapeHtml(operationalHistory.unavailableMessage)}</p>`;
       }
       if (courierFinancial) {
-        const financialEntries = Array.isArray(earnings?.entries) ? earnings.entries : [];
         courierFinancial.innerHTML = `<h3>Remunerações registradas</h3>
-          <p class="form-copy"><strong>Total:</strong> ${money(earnings?.totalReceivedCents ?? 0)}</p>
           ${earnings?.unavailableMessage
     ? `<p class="empty-copy">Informações financeiras indisponíveis: ${escapeHtml(earnings.unavailableMessage)}</p>`
-    : financialEntries.length ? `<ul>${financialEntries.map((entry) => `<li>Entrega #${entry.deliveryId}: <strong>${money(entry.amountCents)}</strong><small>${escapeHtml(entry.occurredAt)}</small></li>`).join("")}</ul>` : '<p class="empty-copy">Nenhuma remuneração registrada.</p>'}`;
+    : financialEntries.length ? `<p class="form-copy"><strong>Total:</strong> ${money(earnings.totalReceivedCents)}</p>
+      <ul>${financialEntries.map((entry) => `<li>Entrega #${entry.deliveryId}: <strong>${money(entry.amountCents)}</strong><small>${escapeHtml(formatDateTime(entry.occurredAt))}</small></li>`).join("")}</ul>`
+      : '<p class="empty-copy">Nenhuma remuneração registrada.</p>'}`;
       }
-      currentDeliveryId = current.delivery?.id ?? null;
+      selected = current.delivery;
+      currentDeliveryId = selected?.id ?? null;
       courierCanAccept = availability.isOnline && current.delivery === null;
-      deliveries = [...(current.delivery ? [current.delivery] : []), ...available.deliveries];
-      if (!opening && selection === selectionVersion) {
-        selected = deliveries.find(({ id }) => id === selected?.id) || current.delivery || null;
-      }
+      deliveries = available.deliveries;
+      renderList();
+      renderDetail();
+      return;
     } else {
       const result = await api(`/api/${role}/deliveries`);
       if (version !== loadVersion) return;
@@ -339,11 +364,9 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       renderDetail();
     }
     try {
-      const { delivery } = await api(role === "courier" ? "/api/courier/deliveries/current" : `/api/${role}/deliveries/${id}`);
+      const { delivery } = await api(`/api/${role}/deliveries/${id}`);
       if (version !== selectionVersion) return;
-      if (role === "courier") currentDeliveryId = delivery?.id ?? null;
-      selected = role === "courier" && delivery?.id !== id
-        ? deliveries.find((item) => item.id === id) || null : delivery;
+      selected = delivery;
       renderDetail();
     } catch (error) {
       if (version !== selectionVersion) return;
@@ -357,7 +380,34 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     }
   }
 
-  list.addEventListener("click", (event) => {
+  list.addEventListener("click", async (event) => {
+    if (role === "courier") {
+      const button = event.target.closest("[data-available-id]");
+      if (!button || accepting || !courierCanAccept) return;
+      const id = Number(button.dataset.availableId);
+      if (!deliveries.some((delivery) => delivery.id === id)) return;
+      accepting = true;
+      availableMessage.hidden = true;
+      renderList();
+      try {
+        const { delivery } = await api(`/api/courier/deliveries/${id}/accept`, { method: "POST", body: "{}" });
+        loadVersion++;
+        deliveries = deliveries.filter((delivery) => delivery.id !== id);
+        selected = delivery;
+        currentDeliveryId = delivery.id;
+        courierCanAccept = false;
+        rememberNotice(id, `Entrega #${id} aceita.`, "success");
+        renderDetail(true);
+        document.dispatchEvent(new Event("ermes:courier-accepted"));
+      } catch (error) {
+        showMessage(availableMessage, error.message);
+      } finally {
+        accepting = false;
+        await load().catch((error) => showMessage(availableMessage, error.message));
+        renderList();
+      }
+      return;
+    }
     const button = event.target.closest("[data-delivery-id]");
     if (button) {
       const deliveryId = Number(button.dataset.deliveryId);
@@ -444,8 +494,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       });
       if (selected?.id === deliveryId) {
         selected = result.delivery ?? selected;
-        if (action === "accept") currentDeliveryId = deliveryId;
-        renderDetail(action === "accept");
+        renderDetail();
       }
       await load();
       rememberNotice(deliveryId, `Entrega #${deliveryId}: ${action === "confirm" ? "entrega finalizada." : "operação registrada."}`, "success");
@@ -457,10 +506,11 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       button.disabled = false;
       if (selected?.id === deliveryId) {
         if (action === "adjustment-edit") syncTracking();
-        else renderDetail(action === "accept");
+        else renderDetail();
       }
     }
   });
+  panel.querySelector("[data-courier-reload]")?.addEventListener("click", () => load().catch((error) => showMessage(availableMessage, error.message)));
   reload.addEventListener("click", () => load().catch((error) => showMessage(message, error.message)));
   document.addEventListener("ermes:delivery-changed", () => load().catch(() => {}));
   await load();

@@ -1,3 +1,4 @@
+import { deliveryStatusLabel, formatDateTime, orderStatusLabel } from "./presentation.js";
 export const CHAT_SUGGESTIONS = Object.freeze({
   client: Object.freeze([
     "Olá, gostaria de tirar uma dúvida sobre o pedido.",
@@ -38,14 +39,14 @@ export function renderChatMessages(messages, currentRole, escapeHtml) {
     return `<li class="chat-message${own ? " own" : ""}" data-chat-message-id="${message.id}">
       <strong>${sender}</strong>
       <p>${escapeHtml(message.message)}</p>
-      <time>${escapeHtml(message.sentAt)}</time>
+      <time>${escapeHtml(formatDateTime(message.sentAt))}</time>
     </li>`;
   }).join("")}</ol>`;
 }
 
 function statusLabel(order) {
-  const delivery = order.deliveryStatus ? ` · entrega: ${order.deliveryStatus}` : "";
-  return `${order.orderStatus}${delivery}${order.readOnly ? " · somente leitura" : ""}`;
+  const delivery = order.deliveryStatus ? ` · entrega: ${deliveryStatusLabel(order.deliveryStatus)}` : "";
+  return `${orderStatusLabel(order.orderStatus)}${delivery}${order.readOnly ? " · somente leitura" : ""}`;
 }
 
 export async function setupOrderChat({
@@ -57,7 +58,6 @@ export async function setupOrderChat({
   const panel = document.querySelector(`[data-order-chat-panel="${role}"]`);
   if (!panel) return null;
   activeChatInstances.get(panel)?.dispose();
-  panel.hidden = false;
   const list = panel.querySelector("[data-chat-order-list]");
   const listStatus = panel.querySelector("[data-chat-order-list-status]");
   const reload = panel.querySelector("[data-chat-reload]");
