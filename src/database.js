@@ -675,6 +675,10 @@ transaction(() => {
 });
 
 const orderColumns = new Set(db.prepare("PRAGMA table_info(orders)").all().map(({ name }) => name));
+const itemColumns = new Set(db.prepare("PRAGMA table_info(order_items)").all().map(({ name }) => name));
+if (!itemColumns.has("name_snapshot")) {
+  db.exec("ALTER TABLE order_items ADD COLUMN name_snapshot TEXT");
+}
 if (!orderColumns.has("version")) {
   db.exec("ALTER TABLE orders ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)");
 }

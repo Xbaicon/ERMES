@@ -20,6 +20,7 @@ import {
   acceptDelivery, arriveAtDestination, arriveAtPickup, cancelClientDelivery,
   cancelForUnavailableProduct, collectDelivery, confirmDelivery, confirmReturn,
   getClientDelivery, getCompanyDelivery, getCourierCurrentDelivery, listAvailableDeliveries,
+  listCourierOperationalHistory,
   listClientDeliveries, listCompanyDeliveries, parseDeliveryId, reportCourierFailure,
   reportDeliveryOccurrence, reportReturn, reportExternalObstruction, revalidateDelivery,
   requireEmptyDeliveryBody, resolveSystemAddress, startSystemAddressReturn,
@@ -649,6 +650,10 @@ async function api(request, response, url) {
   if (request.method === "GET" && pathname === "/api/courier/deliveries/current") {
     const user = requireUser(request, ["courier"]);
     return json(response, 200, { delivery: getCourierCurrentDelivery(user.id, user.companyId) });
+  }
+  if (request.method === "GET" && pathname === "/api/courier/deliveries/history") {
+    const user = requireUser(request, ["courier"]);
+    return json(response, 200, { deliveries: listCourierOperationalHistory(user.id, user.companyId) });
   }
   const courierTrackingStateMatch = pathname.match(/^\/api\/courier\/deliveries\/([^/]+)\/tracking-state$/);
   if (request.method === "GET" && courierTrackingStateMatch) {

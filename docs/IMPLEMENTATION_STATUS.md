@@ -8,10 +8,10 @@ Atualize este documento sempre que uma funcionalidade mudar de estado.
 | --- | --- | --- |
 | Baseline 0.1 | Encerrada e congelada | Checkpoint oficial na tag `baseline-0.1`; código, testes e contratos abaixo descrevem esse checkpoint |
 | Baseline 0.2 | Encerrada | Referência funcional preservada durante a implementação da 0.3 |
-| Baseline 0.3 | Em estabilização, aguardando revisão independente | Backend e frontend integrados à main; correções DT-001 a DT-005 estão no working tree para revisão. |
+| Baseline 0.3 | Estabilização integrada; aceitação física pendente | PRs #40–#42 integradas; GPS físico, compatibilidade móvel e provedor cartográfico real ainda exigem evidência. |
 | Auditoria técnica 0.1 → 0.2 | Concluída | A análise técnica antecedeu a decisão de manter SQLite durante a implementação funcional |
-| Incremento atual | Estabilização final 0.3 | Corrige consistência temporal, isolamento de ações, sessão e captura entre abas, e identificação de versão. |
-| Próximo passo técnico | Revisão independente e validação física | Revisar as cinco correções, conferir critérios normativos e testar GPS e tiles em dispositivo real. |
+| Incremento atual | Completude funcional em revisão | Ajuste pontual dos tiles, histórico operacional do motoboy e composição comercial no detalhe da Entrega. |
+| Próximo passo técnico | Revisão independente e validação física | Revisar este incremento e executar GPS, permissões, navegadores móveis e tiles reais em dispositivo físico. |
 | Persistência atual | SQLite ativo | O backend da 0.3 evolui o SQLite sem migrar para MySQL |
 | Persistência futura | Etapa técnica separada | Eventual mudança de banco exige plano e regressão próprios; não é gate deste incremento |
 

@@ -64,6 +64,50 @@ function financialDetails(role, financial, money, escapeHtml) {
     ${financial.pending.map((item) => `<p class="form-copy">${escapeHtml(pendingLabels[item] || item)}</p>`).join("")}</div>`;
 }
 
+function commercialDetails(role, commercial, money, escapeHtml) {
+  if (role === "courier" || !commercial) return "";
+  const items = commercial.items.length ? commercial.items.map((item) => {
+    const name = item.nameSource === "historical"
+      ? `${escapeHtml(item.name)} (nome preservado no Pedido)`
+      : item.nameSource === "catalog_reference"
+        ? `${escapeHtml(item.name)} (nome atual do catálogo; nome histórico não preservado)`
+        : "Nome indisponível no histórico";
+    return `<li>${name} · ${item.quantity} × ${money(item.unitPriceCents)} = <strong>${money(item.subtotalCents)}</strong></li>`;
+  }).join("")
+    : '<li>Itens históricos indisponíveis.</li>';
+  return `<section class="delivery-commercial"><h4>Composição do Pedido</h4><ul>${items}</ul>
+    <p class="form-copy"><strong>Total dos produtos:</strong> ${money(commercial.productsTotalCents)}</p>
+    <p class="form-copy"><strong>Frete:</strong> ${commercial.freightTotalCents === null
+    ? "sem valor preservado" : money(commercial.freightTotalCents)}</p></section>`;
+}
+
+const attemptLabels = Object.freeze({
+  active: "Em execução", returning: "Em retorno", completed: "Concluída",
+  closed_unsuccessfully: "Encerrada sem sucesso",
+});
+const participationLabels = Object.freeze({
+  completed: "Concluída", unsuccessful: "Encerrada sem sucesso",
+  failed_before_pickup: "Falha antes da coleta",
+  cancelled_before_pickup: "Cancelada antes da coleta",
+  participated: "Participação registrada",
+});
+
+function operationalHistoryDetails(item, money, escapeHtml) {
+  const result = participationLabels[item.participationResult] || "Participação registrada";
+  const attempts = item.attempts.map((attempt) => `<li>Tentativa #${attempt.attemptNumber}: ${escapeHtml(attemptLabels[attempt.status] || attempt.status)}
+    · início ${escapeHtml(attempt.startedAt)}${attempt.endedAt ? ` · fim ${escapeHtml(attempt.endedAt)}` : ""}
+    ${attempt.endReason ? ` · motivo ${escapeHtml(attempt.endReason)}` : ""}</li>`).join("");
+  const events = item.events.map((event) => `<li>${escapeHtml(event.eventType)} · ${escapeHtml(event.occurredAt)}</li>`).join("");
+  const entries = item.financial.entries.map((entry) => `<li>${money(entry.amountCents)} · ${escapeHtml(entry.reason)} · ${escapeHtml(entry.occurredAt)}</li>`).join("");
+  return `<h4>Entrega #${item.deliveryId} · Pedido #${item.orderId}</h4>
+    <p class="form-copy">Empresa: ${escapeHtml(item.companyName)}</p>
+    <p class="form-copy"><strong>Resultado da participação:</strong> ${escapeHtml(result)}</p>
+    <h5>Minhas tentativas</h5><ul>${attempts || "<li>Nenhuma coleta nesta participação.</li>"}</ul>
+    <h5>Meus eventos operacionais</h5><ul>${events}</ul>
+    <h5>Remuneração registrada</h5><ul>${entries || "<li>Nenhuma parcela registrada.</li>"}</ul>
+    <p class="form-copy"><strong>Total registrado:</strong> ${money(item.financial.totalReceivedCents)}</p>`;
+}
+
 const adjustmentLabels = {
   pending: "Aguardando decisão do cliente", awaiting_payment: "Aguardando pagamento da diferença",
   applied: "Aceita e aplicada", rejected: "Rejeitada pelo cliente",
@@ -148,6 +192,9 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
   const message = panel.querySelector("[data-delivery-message]");
   const reload = panel.querySelector("[data-delivery-reload]");
   const courierFinancial = panel.querySelector("[data-courier-financial]");
+  const courierHistory = panel.querySelector("[data-courier-history]");
+  let historicalDeliveries = [];
+  let selectedHistoryId = null;
   let deliveries = [];
   let selected = null;
   let courierCanAccept = false;
@@ -188,6 +235,19 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
         <small>${escapeHtml(labels[delivery.status] || delivery.status)}</small>
       </button>`).join("") : '<p class="empty-copy">Nenhuma entrega para acompanhar.</p>';
   };
+  function renderOperationalHistory() {
+    if (!courierHistory) return;
+    const selectedHistory = historicalDeliveries.find((item) => item.deliveryId === selectedHistoryId);
+    courierHistory.innerHTML = `<h3>Histórico operacional</h3>${historicalDeliveries.length
+      ? historicalDeliveries.map((item) => `<button class="catalog-company-button" type="button" data-history-id="${item.deliveryId}">
+        Entrega #${item.deliveryId} · Pedido #${item.orderId}</button>`).join("")
+      : '<p class="empty-copy">Nenhuma participação anterior.</p>'}
+      ${selectedHistory ? operationalHistoryDetails(selectedHistory, money, escapeHtml) : ""}`;
+  }
+  courierHistory?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-history-id]");
+    if (button) { selectedHistoryId = Number(button.dataset.historyId); renderOperationalHistory(); }
+  });
   const renderDetail = (accepted = false) => {
     if (card) card.hidden = !selected;
     syncTracking(accepted);
@@ -207,6 +267,7 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       <p class="form-copy"><strong>Motoboy:</strong> ${escapeHtml(selected.courier?.fullName || "Ainda não atribuído")}</p>
       ${selected.courier ? `<p class="form-copy"><strong>Veículo:</strong> ${escapeHtml([selected.courier.vehicleType, selected.courier.vehicleIdentifier, selected.courier.plate].filter(Boolean).join(" · "))}</p>` : ""}
       ${selected.confirmationCode ? `<p class="confirmation-code"><strong>Código de confirmação:</strong> <code>${escapeHtml(selected.confirmationCode)}</code></p>` : ""}
+      ${commercialDetails(role, selected.commercial, money, escapeHtml)}
       ${financialDetails(role, selected.financial, money, escapeHtml)}
       ${adjustmentDetails(role, selected, money, escapeHtml)}
       <div class="delivery-actions">${actions(role, selected, courierCanAccept)}</div>
@@ -223,14 +284,23 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     const version = ++loadVersion;
     const selection = selectionVersion;
     if (role === "courier") {
-      const [available, current, availability, earnings] = await Promise.all([
+      const [available, current, availability, earnings, operationalHistory] = await Promise.all([
         api("/api/courier/deliveries/available"), api("/api/courier/deliveries/current"),
         api("/api/courier/availability"),
         api("/api/courier/financial-entries").catch((error) => ({
           entries: [], totalReceivedCents: 0, unavailableMessage: error.message,
         })),
+        api("/api/courier/deliveries/history").catch((error) => ({
+          deliveries: [], unavailableMessage: error.message,
+        })),
       ]);
       if (version !== loadVersion) return;
+      historicalDeliveries = operationalHistory?.deliveries || [];
+      if (courierHistory) {
+        renderOperationalHistory();
+        if (operationalHistory?.unavailableMessage) courierHistory.innerHTML +=
+          `<p class="empty-copy">Histórico indisponível: ${escapeHtml(operationalHistory.unavailableMessage)}</p>`;
+      }
       if (courierFinancial) {
         const financialEntries = Array.isArray(earnings?.entries) ? earnings.entries : [];
         courierFinancial.innerHTML = `<h3>Remunerações registradas</h3>

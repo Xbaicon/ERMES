@@ -89,6 +89,22 @@ Há quebras de linha entre períodos e entre capturas separadas por pelo menos
 resumo por período continuam disponíveis em texto se os tiles ou o mapa falharem.
 
 O provedor padrão de tiles HTTPS é OpenStreetMap, com atribuição visível.
+Somente a camada Leaflet de tiles usa `referrerPolicy:
+"strict-origin-when-cross-origin"`, para enviar ao provedor o `Referer` de
+origem exigido por sua política. A resposta geral do servidor mantém
+`Referrer-Policy: same-origin`; demais requisições não recebem essa exceção.
+Os tiles do provedor padrão usam uma única requisição CORS por imagem, com
+cache normal do navegador; o status HTTP e o cabeçalho `x-blocked` são
+inspecionados quando acessíveis. Respostas não autorizadas, erros de conexão
+ou imagem inválida geram aviso. A falha parcial permanece visível até o tile
+afetado sair do mapa ou ser substituído. URLs de provedores configurados usam
+o carregamento padrão de imagens do Leaflet, sem exigir CORS. Nesse modo, e
+quando `x-blocked` não for exposto pelo CORS ou um bloqueio HTTP 200 vier sem
+sinal legível, uma imagem de bloqueio válida é indistinguível de um tile
+legítimo. Não há inspeção visual nem requisição duplicada. Falha detectada
+mantém marcador, percurso, texto e atribuição, com aviso de mapa-base
+indisponível ou incompleto. A disponibilidade do provedor real precisa ser
+confirmada em navegador; testes simulados não provam aceitação dos tiles.
 Para trocar de provedor, configure as metatags `ermes-map-tile-url` (modelo
 `{z}/{x}/{y}`) e `ermes-map-tile-attribution` (texto) no documento
 `public/pages/painel.html`. Uma URL vazia desabilita os tiles e mantém o
@@ -98,6 +114,15 @@ pode informar ao provedor a área aproximada do mapa. A API de Entregas e seus
 dados permanecem no ERMES.
 
 ## Estado da transição
+
+O histórico operacional do motoboy é uma projeção somente leitura dos eventos
+de aceite, das próprias tentativas e dos lançamentos financeiros próprios.
+Não concede acesso ao histórico geográfico. A composição comercial dos detalhes
+de cliente e empresa usa itens históricos do Pedido. `order_items.name_snapshot`
+é preenchido nas novas gravações; bancos legados recebem a coluna sem atribuir
+retroativamente um nome histórico não comprovado. `commercial.items[].nameSource`
+distingue nome preservado (`historical`), nome atual usado apenas como referência
+(`catalog_reference`) e nome indisponível (`unavailable`).
 
 O checkpoint `baseline-0.1` permanece congelado. A Baseline 0.2 está encerrada;
 as seções históricas abaixo registram sua implementação sobre SQLite após a

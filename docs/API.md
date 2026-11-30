@@ -1227,3 +1227,34 @@ Entrega de outro participante ou inacessível após o encerramento retorna
 `404`. Payload ou captura inválidos retornam `400`. O POST retorna `409`
 quando inexiste período ativo ou o período informado diverge do atual.
 Ausência de localização nunca bloqueia as operações existentes da Entrega.
+
+## Completude funcional: histórico operacional e composição
+
+`GET /api/courier/deliveries/history` exige sessão de motoboy e retorna
+`{ deliveries }` independentemente da disponibilidade online/offline. Inclui
+somente Entregas com aceite ou tentativa do próprio usuário cuja participação
+não é a atribuição ativa atual. Cada registro traz `deliveryId`, `orderId`,
+`companyName`, `participationResult` (`completed`, `unsuccessful`,
+`failed_before_pickup`, `cancelled_before_pickup` ou `participated`), eventos
+praticados pelo usuário (`eventType`, `occurredAt`),
+suas tentativas (`attemptNumber`, `status`, `startedAt`, `endedAt`,
+`endReason`, `endNature`) e `financial` com apenas distribuições registradas
+para ele, seu total em centavos e `status` (`registered` ou `none`). `none`
+significa ausência de lançamento, sem inferir remuneração devida. O retorno
+não contém endereço, contato, código de confirmação nem posição geográfica.
+O endpoint de rastreamento continua revogado após encerramento ou perda de
+atribuição.
+
+Os detalhes de `GET /api/client/deliveries/:id` e
+`GET /api/company/deliveries/:id` agora incluem `commercial`:
+`items` (`name`, `nameSource`, `quantity`, `unitPriceCents`, `subtotalCents`),
+`productsTotalCents` e `freightTotalCents`. Quantidade e preço unitário vêm
+dos itens persistidos no Pedido; o nome é preservado em `name_snapshot` para
+novos itens. `nameSource` é `historical` quando o nome foi preservado no
+Pedido ou em ajuste aplicado, `catalog_reference` quando um Pedido legado
+sem snapshot usa apenas o nome atual do catálogo, ou `unavailable` quando
+nenhum nome está disponível (`name: null`). O nome histórico de um Pedido
+legado não pode ser reconstruído retroativamente; o snapshot antigo não é
+preenchido com o nome atual. Ajustes aplicados usam o nome preservado na
+proposta. `freightTotalCents: null`
+significa frete sem valor preservado. O motoboy não recebe `commercial`.

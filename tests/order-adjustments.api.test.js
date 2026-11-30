@@ -309,6 +309,18 @@ test("ajustes comerciais antes da coleta", async (context) => {
       assert.equal(stored(priceCase).items[0].unit_price_cents, 101);
       assert.equal(stored(priceCase).order.items_total_cents, 101);
       assert.equal(stored(priceCase).order.version, 5);
+      db.prepare("UPDATE products SET name = 'Nome atual' WHERE id = ?").run(more);
+      for (const [path, actor] of [[clientPath(priceCase), client],
+        [`/company/deliveries/${priceCase.deliveryId}`, owner]]) {
+        const detail = await request(path, actor);
+        assert.equal(detail.status, 200);
+        assert.deepEqual(detail.body.delivery.commercial.items, [{
+          name: "Mais caro", nameSource: "historical", quantity: 1, unitPriceCents: 101, subtotalCents: 101,
+        }]);
+        assert.equal(detail.body.delivery.commercial.productsTotalCents, 101);
+        assert.equal(detail.body.delivery.commercial.freightTotalCents, null);
+      }
+      db.prepare("UPDATE products SET name = 'Mais caro' WHERE id = ?").run(more);
       assert.equal(db.prepare("SELECT price_cents FROM products WHERE id = ?").get(more).price_cents, 102);
       assert.deepEqual(ledger(priceCase).filter(({ reason }) => reason === "order_adjustment")
         .map(({ type, amount }) => [type, amount]), [["payment", 1]]);
