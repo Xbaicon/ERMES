@@ -349,7 +349,9 @@ test("bootstrap completo migra ocorrências legadas, reverte falha e repete sem 
         assertInitialized(db);
         for (const [table, rows] of Object.entries(beforeData)) {
           const expected = table === "users" ? rows.map((row) => Object.assign(Object.create(null),
-            row, { company_profile: row.role === "company" ? "RESPONSAVEL" : null })) : rows;
+            row, { company_profile: row.role === "company" ? "RESPONSAVEL" : null }))
+            : table === "order_items" ? rows.map((row) => Object.assign(Object.create(null),
+              row, { name_snapshot: null })) : rows;
           assert.deepEqual(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(), expected);
         }
         assert.equal(db.prepare('SELECT COUNT(*) n FROM financial_entries').get().n, 0);

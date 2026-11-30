@@ -529,6 +529,7 @@ test("Leaflet desenha marcador e linhas independentes por período e por lacuna"
     tileLayer: (url, options) => {
       assert.equal(url, "/tiles/{z}/{x}/{y}");
       assert.equal(options.attribution, "Tiles Teste");
+      assert.equal(options.referrerPolicy, "strict-origin-when-cross-origin");
       const tiles = { on(name, callback) { events[name] = callback; return tiles; }, addTo() {} };
       return tiles;
     },
@@ -549,8 +550,13 @@ test("Leaflet desenha marcador e linhas independentes por período e por lacuna"
   const later = timedPosition(7, -40, 42);
   renderer.render({ latestPosition: later, periods: [{ positions: first }, { positions: [...second, later] }] });
   assert.deepEqual(panned, [[-23, -40]]);
-  events.tileerror();
+  const failed = {};
+  events.tileerror({ tile: failed });
   assert.match(messages.at(-1), /Mapa base indisponível/);
+  events.tileload({ tile: {} });
+  assert.match(messages.at(-1), /Mapa base indisponível/);
+  events.tileunload({ tile: failed });
+  assert.equal(messages.at(-1), "");
   renderer.clear();
   assert.equal(element.hidden, true);
   assert.equal(removed, true);
@@ -571,6 +577,109 @@ test("provedor configurável exige atribuição; ausência de URL desativa os ti
   tags.set('meta[name="ermes-map-tile-attribution"]', { content: " <Provedor> " });
   assert.equal(configuredTiles(document).attribution, "&lt;Provedor&gt;");
   assert.equal(configuredTiles(document).url, "/tiles/{z}/{x}/{y}");
+  assert.equal(configuredTiles(document).inspectResponses, false);
   tags.get(url).content = "";
   assert.deepEqual(configuredTiles(document), { url: "" });
+});
+
+test("tiles: status HTTP, x-blocked, CORS, rede, falha parcial e recuperação", async () => {
+  const originalDocument = globalThis.document;
+  const handlers = new Map();
+  const responses = [];
+  const requests = [];
+  const messages = [];
+  const revoked = [];
+  let layer;
+  let serial = 0;
+  const urls = { createObjectURL(blob) { return `blob:test-${++serial}-${blob.valid}`; },
+    revokeObjectURL(url) { revoked.push(url); } };
+  globalThis.document = { createElement() {
+    return { alt: "", set src(url) { this.url = url;
+      queueMicrotask(() => (url.endsWith("-false") ? this.onerror : this.onload)?.()); } };
+  } };
+  const leaflet = {
+    map: () => ({ fitBounds() {}, remove() {} }),
+    layerGroup: () => ({ addTo() { return { clearLayers() {} }; } }),
+    tileLayer: (url, options) => {
+      assert.equal(url, defaultTiles.url);
+      assert.equal(options.referrerPolicy, "strict-origin-when-cross-origin");
+      layer = { getTileUrl: ({ x }) => `https://tile.openstreetmap.org/1/${x}/1.png`,
+        on(name, fn) { const callbacks = handlers.get(name) || []; callbacks.push(fn); handlers.set(name, callbacks);
+          return this; }, addTo() {} };
+      return layer;
+    },
+    marker: () => ({ addTo() {} }),
+    circleMarker: () => ({ addTo() {} }),
+    polyline: () => ({ addTo() {} }),
+  };
+  const emit = (name, tile) => { for (const fn of handlers.get(name) || []) fn({ tile }); };
+  const renderer = createTrackingMap({ element: { hidden: true }, leaflet, objectUrls: urls,
+    setMessage: (message) => messages.push(message),
+    fetchTile(url, options) { requests.push({ url, options });
+      return new Promise((resolve, reject) => responses.push({ resolve, reject })); } });
+  const tick = async () => { await flush(); await flush(); };
+  const response = (status, blocked = null, valid = true) => ({ ok: status < 400,
+    headers: { get(name) { assert.equal(name, "x-blocked"); return blocked; } },
+    blob: async () => ({ valid }) });
+  const tile = async (x) => {
+    const img = layer.createTile({ x }, (error, element) => emit(error ? "tileerror" : "tileload", element));
+    await tick();
+    assert.equal(requests.at(-1).url, `https://tile.openstreetmap.org/1/${x}/1.png`);
+    assert.equal(requests.at(-1).options.mode, "cors");
+    assert.equal(requests.at(-1).options.credentials, "omit");
+    assert.equal(requests.at(-1).options.cache, "default");
+    assert.equal(requests.at(-1).options.referrerPolicy, "strict-origin-when-cross-origin");
+    return img;
+  };
+  try {
+    const point = timedPosition(0, -46);
+    renderer.render({ latestPosition: point, periods: [{ positions: [point] }] });
+    const normal = await tile(1);
+    responses.at(-1).resolve(response(200)); await tick();
+    assert.equal(messages.at(-1), "");
+    emit("tileunload", normal);
+    const blocked403 = await tile(2);
+    responses.at(-1).resolve(response(403)); await tick();
+    // With only this tile visible, the same failure represents a complete base-map outage.
+    assert.match(messages.at(-1), /incompleto/);
+    const healthy = await tile(3);
+    responses.at(-1).resolve(response(200)); await tick();
+    assert.match(messages.at(-1), /incompleto/);
+    const blocked200 = await tile(4);
+    responses.at(-1).resolve(response(200, "policy")); await tick();
+    assert.match(messages.at(-1), /incompleto/);
+    emit("tileunload", blocked403);
+    assert.match(messages.at(-1), /incompleto/);
+    emit("tileunload", blocked200);
+    assert.equal(messages.at(-1), "");
+    const cors = await tile(5);
+    responses.at(-1).reject(new TypeError("CORS blocked")); await tick();
+    assert.match(messages.at(-1), /incompleto/);
+    const network = await tile(6);
+    responses.at(-1).reject(new TypeError("Network failure")); await tick();
+    assert.match(messages.at(-1), /incompleto/);
+    emit("tileunload", cors);
+    emit("tileunload", network);
+    assert.equal(messages.at(-1), "");
+    const invalid = await tile(7);
+    responses.at(-1).resolve(response(200, null, false)); await tick();
+    assert.match(messages.at(-1), /incompleto/);
+    emit("tileunload", invalid);
+    const recovered = await tile(7);
+    responses.at(-1).resolve(response(200)); await tick();
+    assert.equal(messages.at(-1), "");
+    const hiddenHeader = await tile(9);
+    // A 200 error image with an unexposed x-blocked header is indistinguishable here.
+    responses.at(-1).resolve(response(200)); await tick();
+    assert.equal(messages.at(-1), "");
+    assert.equal(requests.length, 9); // One fetch per tile, including the retry.
+    const late = await tile(8);
+    renderer.clear();
+    emit("tileunload", late);
+    responses.at(-1).resolve(response(403)); await tick();
+    assert.equal(messages.at(-1), "");
+    assert.ok(requests.at(-1).options.signal.aborted);
+    emit("tileunload", hiddenHeader); emit("tileunload", healthy); emit("tileunload", recovered);
+    assert.ok(revoked.length >= 3);
+  } finally { globalThis.document = originalDocument; }
 });

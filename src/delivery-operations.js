@@ -31,6 +31,7 @@ import {
 import { decryptConfirmationCode, verifyConfirmationCode } from "./security.js";
 import {
   clientFinancialSummary, companyFinancialSummary, courierFinancialSummary,
+  sumFinancialAmounts,
   recordClientCancellationBeforePickupInTransaction,
   recordClientCancellationAfterPickupInTransaction, recordNormalCompletionInTransaction,
   recordRecipientTerminalFailureInTransaction,
@@ -173,6 +174,26 @@ function history(deliveryId) {
     });
 }
 
+function commercialComposition(row, adjustment) {
+  const adjustedNames = new Map(adjustment?.appliedAt
+    ? adjustment.proposed.items.map((item) => [item.productId, item.name]) : []);
+  const items = db.prepare(`SELECT oi.product_id AS productId,
+      oi.name_snapshot AS nameSnapshot, p.name AS catalogName,
+      oi.quantity, oi.unit_price_cents AS unitPriceCents
+    FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id
+    WHERE oi.order_id = ? ORDER BY oi.id`).all(row.orderId).map((item) => {
+    const historicalName = adjustedNames.get(item.productId) || item.nameSnapshot;
+    return {
+      name: historicalName || item.catalogName || null,
+      nameSource: historicalName ? "historical" : item.catalogName ? "catalog_reference" : "unavailable",
+      quantity: item.quantity, unitPriceCents: item.unitPriceCents,
+      subtotalCents: item.quantity * item.unitPriceCents,
+    };
+  });
+  return { items, productsTotalCents: row.itemsTotalCents,
+    freightTotalCents: row.freightTotalCents };
+}
+
 function withHistory(row, options, courier = false) {
   const attempts = listDeliveryAttempts(db, row.id).map(({
     deliveryId, courierId, courierName, ...attempt
@@ -198,6 +219,7 @@ const clientView = (row) => ({
     includeAmounts: true, includeCourier: true, includeDestination: true, includeRecipient: true,
   }),
   adjustment: adjustmentDetails(row.id),
+  commercial: commercialComposition(row, adjustmentDetails(row.id)),
   unavailability: productUnavailability(row.id),
   financial: clientFinancialSummary(db, row),
 });
@@ -209,6 +231,7 @@ const companyView = (row) => ({
   orderVersion: row.orderVersion,
   ...adjustmentAvailability(row),
   adjustment: adjustmentDetails(row.id),
+  commercial: commercialComposition(row, adjustmentDetails(row.id)),
   unavailability: productUnavailability(row.id),
   financial: companyFinancialSummary(db, row),
   revalidations: db.prepare(`SELECT r.id, r.delivery_attempt_id AS deliveryAttemptId,
@@ -268,6 +291,48 @@ export function getCourierCurrentDelivery(courierId, companyId) {
                             AND d.status NOT IN ('completed', 'cancelled', 'returned')
                           ORDER BY d.id LIMIT 1`).get(courierId, companyId);
   return row ? courierView(requireDelivery(row.id)) : null;
+}
+
+export function listCourierOperationalHistory(courierId, companyId) {
+  const rows = db.prepare(`SELECT d.id, d.order_id AS orderId, d.status, c.name AS companyName
+    FROM deliveries d JOIN orders o ON o.id = d.order_id
+    JOIN companies c ON c.id = o.company_id
+    WHERE o.company_id = ?
+      AND (d.courier_id IS NULL OR d.courier_id <> ?
+        OR d.status IN ('completed', 'cancelled', 'returned'))
+      AND (EXISTS (SELECT 1 FROM delivery_attempts a
+        WHERE a.delivery_id = d.id AND a.courier_id = ?)
+        OR EXISTS (SELECT 1 FROM delivery_events e
+          WHERE e.delivery_id = d.id AND e.actor_user_id = ?
+            AND e.event_type = 'delivery_accepted'))
+    ORDER BY d.id DESC`).all(companyId, courierId, courierId, courierId);
+  const events = db.prepare(`SELECT event_type AS eventType, occurred_at AS occurredAt
+    FROM delivery_events WHERE delivery_id = ? AND actor_user_id = ?
+    ORDER BY id`);
+  const attempts = db.prepare(`SELECT attempt_number AS attemptNumber, status,
+    started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason,
+    end_nature AS endNature FROM delivery_attempts
+    WHERE delivery_id = ? AND courier_id = ? ORDER BY attempt_number`);
+  const earnings = db.prepare(`SELECT amount_cents AS amountCents, reason,
+    occurred_at AS occurredAt FROM financial_entries
+    WHERE delivery_id = ? AND entry_type = 'distribution'
+      AND party_type = 'courier' AND party_user_id = ? ORDER BY id`);
+  return rows.map((row) => {
+    const financialEntries = earnings.all(row.id, courierId);
+    const ownEvents = events.all(row.id, courierId);
+    const ownAttempts = attempts.all(row.id, courierId);
+    const lastAttempt = ownAttempts.at(-1);
+    const participationResult = lastAttempt?.status === "completed" ? "completed"
+      : lastAttempt?.status === "closed_unsuccessfully" ? "unsuccessful"
+        : ownEvents.some(({ eventType }) => eventType === "courier_failed_before_pickup")
+          ? "failed_before_pickup" : row.status === "cancelled" ? "cancelled_before_pickup"
+            : "participated";
+    return { deliveryId: row.id, orderId: row.orderId, companyName: row.companyName,
+      participationResult, events: ownEvents, attempts: ownAttempts,
+      financial: { entries: financialEntries,
+        totalReceivedCents: sumFinancialAmounts(financialEntries.map((entry) => entry.amountCents)),
+        status: financialEntries.length ? "registered" : "none" } };
+  });
 }
 
 export function listClientDeliveries(clientId) {

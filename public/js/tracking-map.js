@@ -2,6 +2,7 @@ export const defaultTiles = Object.freeze({
   url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
   maxZoom: 19,
+  inspectResponses: true,
 });
 
 export const periodColors = ["#226bc5", "#a04906", "#147052", "#8845a2", "#a1395a", "#34586d"];
@@ -14,7 +15,54 @@ export function configuredTiles(document) {
   // Leaflet accepts attribution as HTML, whereas deployment configuration is plain text.
   const label = document.createElement("span");
   label.textContent = attribution;
-  return { url: url.content.trim(), attribution: label.innerHTML, maxZoom: defaultTiles.maxZoom };
+  return { url: url.content.trim(), attribution: label.innerHTML, maxZoom: defaultTiles.maxZoom,
+    inspectResponses: false };
+}
+
+function inspectableTileLayer(layer, fetchTile, objectUrls) {
+  const inFlight = new WeakMap();
+  const blobUrls = new WeakMap();
+  layer.createTile = (coords, done) => {
+    const tile = document.createElement("img");
+    tile.alt = "";
+    const controller = new AbortController();
+    inFlight.set(tile, controller);
+    const fail = (error) => {
+      if (!inFlight.has(tile)) return;
+      inFlight.delete(tile);
+      done(error, tile);
+    };
+    Promise.resolve().then(() => fetchTile(layer.getTileUrl(coords), {
+      mode: "cors", credentials: "omit", cache: "default",
+      referrerPolicy: "strict-origin-when-cross-origin", signal: controller.signal,
+    })).then((response) => {
+      if (!response.ok || response.headers.get("x-blocked") !== null) {
+        throw new Error("O provedor cartográfico recusou o tile.");
+      }
+      return response.blob();
+    }).then((blob) => {
+      if (!inFlight.has(tile)) return;
+      const url = objectUrls.createObjectURL(blob);
+      blobUrls.set(tile, url);
+      tile.onload = () => {
+        if (!inFlight.has(tile)) return;
+        inFlight.delete(tile);
+        done(null, tile);
+      };
+      tile.onerror = () => fail(new Error("O tile recebido é inválido."));
+      tile.src = url;
+    }).catch(fail);
+    return tile;
+  };
+  layer.on("tileunload", ({ tile }) => {
+    inFlight.get(tile)?.abort();
+    inFlight.delete(tile);
+    tile.onload = tile.onerror = null;
+    const url = blobUrls.get(tile);
+    if (url) objectUrls.revokeObjectURL(url);
+    blobUrls.delete(tile);
+  });
+  return layer;
 }
 
 function mapPoint({ latitude, longitude }) {
@@ -47,7 +95,9 @@ export function trackingDisplayReference({ activePeriodId, activePeriodPosition,
   return { position: latestPosition, fromActivePeriod: false };
 }
 
-export function createTrackingMap({ element, setMessage, leaflet, tiles = defaultTiles }) {
+export function createTrackingMap({ element, setMessage, leaflet, tiles = defaultTiles,
+  fetchTile = globalThis.fetch, objectUrls = globalThis.URL }) {
+  const failedTiles = new Set();
   let map;
   let layers;
   let lastGeometry;
@@ -55,6 +105,7 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
   function clear() {
     map?.remove();
     map = layers = lastGeometry = lastLatest = undefined;
+    failedTiles.clear();
     element.hidden = true;
     setMessage("");
   }
@@ -91,9 +142,15 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
           map = leaflet.map(element, { scrollWheelZoom: false });
           layers = leaflet.layerGroup().addTo(map);
           if (tiles.url) {
-            leaflet.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: tiles.maxZoom })
-              .on("tileerror", () => setMessage("Mapa base indisponível. As posições registradas continuam visíveis."))
-              .on("tileload", () => setMessage(""))
+            const layer = leaflet.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: tiles.maxZoom,
+              // Only map tiles need an origin Referer; other requests retain the server policy.
+              referrerPolicy: "strict-origin-when-cross-origin" });
+            if (tiles.inspectResponses) inspectableTileLayer(layer, fetchTile, objectUrls);
+            const updateNotice = () => setMessage(failedTiles.size
+              ? "Mapa base indisponível ou incompleto. As posições registradas continuam visíveis." : "");
+            layer.on("tileerror", ({ tile }) => { failedTiles.add(tile); updateNotice(); })
+              .on("tileload", ({ tile }) => { failedTiles.delete(tile); updateNotice(); })
+              .on("tileunload", ({ tile }) => { failedTiles.delete(tile); updateNotice(); })
               .addTo(map);
           } else {
             setMessage("Mapa base desabilitado. As posições registradas continuam visíveis.");

@@ -202,7 +202,8 @@ function findOwnedOrder(clientId, orderId, allowRejected = false) {
 }
 
 export function loadStoredItems(orderId) {
-  return db.prepare(`SELECT oi.product_id AS productId, p.name, oi.quantity,
+  return db.prepare(`SELECT oi.product_id AS productId,
+                            COALESCE(oi.name_snapshot, p.name) AS name, oi.quantity,
                             CAST(oi.unit_price_cents AS TEXT) AS unitPriceCents,
                             oi.unit_weight_kg AS unitWeightKg
                      FROM order_items oi
@@ -377,11 +378,11 @@ export function updateDraftOrderItems(clientId, orderId, body) {
       throw orderError("Não foi possível substituir integralmente os itens do pedido.", 500);
     }
     const insertItem = db.prepare(`INSERT INTO order_items
-      (order_id, product_id, quantity, unit_price_cents, unit_weight_kg)
-      VALUES (?, ?, ?, ?, ?)`);
+      (order_id, product_id, quantity, unit_price_cents, unit_weight_kg, name_snapshot)
+      VALUES (?, ?, ?, ?, ?, ?)`);
     for (const item of resultingItems) {
       const insertion = insertItem.run(order.id, item.productId, item.quantity,
-        Number(item.unitPriceCents), item.unitWeightKg);
+        Number(item.unitPriceCents), item.unitWeightKg, item.name);
       if (Number(insertion.changes) !== 1) {
         throw orderError("Não foi possível gravar todos os itens do pedido.", 500);
       }
@@ -739,11 +740,11 @@ export function createDraftOrder(clientId, body) {
       VALUES (?, ?, 'draft', ?, ?, ?)`).run(clientId, company.id, JSON.stringify(address),
       JSON.stringify(recipient), totals.itemsTotalCents).lastInsertRowid);
     const insertItem = db.prepare(`INSERT INTO order_items
-      (order_id, product_id, quantity, unit_price_cents, unit_weight_kg)
-      VALUES (?, ?, ?, ?, ?)`);
+      (order_id, product_id, quantity, unit_price_cents, unit_weight_kg, name_snapshot)
+      VALUES (?, ?, ?, ?, ?, ?)`);
     for (const product of products) {
       insertItem.run(orderId, product.productId, product.quantity,
-        Number(product.unitPriceCents), product.unitWeightKg);
+        Number(product.unitPriceCents), product.unitWeightKg, product.name);
     }
     return {
       id: orderId,

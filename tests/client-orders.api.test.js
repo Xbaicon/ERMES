@@ -177,6 +177,11 @@ test("criação de pedidos draft do cliente", async (context) => {
     assert.equal(JSON.parse(oldOrder.destination_snapshot_json).number, "10");
     assert.equal(oldItem.unit_price_cents, 1990);
     assert.equal(oldItem.unit_weight_kg, 0.5);
+    db.prepare("UPDATE products SET name = ? WHERE id = ?").run("Nome alterado", seedProducts[0].id);
+    assert.equal(db.prepare(`SELECT name_snapshot AS name FROM order_items
+      WHERE order_id = ? AND product_id = ?`).get(order.id, seedProducts[0].id).name,
+    "Produto demonstrativo");
+    db.prepare("UPDATE products SET name = ? WHERE id = ?").run("Produto demonstrativo", seedProducts[0].id);
     const latest = await postOrder(firstCookie, { companyId, items: [{ productId: seedProducts[0].id, quantity: 1 }] });
     assert.equal(latest.status, 201);
     const current = (await latest.json()).order;

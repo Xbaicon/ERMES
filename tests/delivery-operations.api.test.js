@@ -294,6 +294,114 @@ test("acompanhamento operacional completo de entregas", async (context) => {
     assert.equal(storedAttempts(item.delivery.id).length, 1);
   });
 
+  await context.test("histórico operacional pertence só ao motoboy participante, inclusive offline e após troca", async () => {
+    const completed = createDelivery(company1, client1, true, 1000);
+    const id = completed.delivery.id;
+    assert.equal((await post(cookies.courier1, id, "accept")).status, 200);
+    const current = (await (await request(`/api/courier/deliveries/current`,
+      { cookie: cookies.courier1 })).json()).delivery;
+    assert.equal(Object.hasOwn(current, "commercial"), false);
+    const client = (await (await request(`/api/client/deliveries/${id}`,
+      { cookie: cookies.client1 })).json()).delivery;
+    const company = (await (await request(`/api/company/deliveries/${id}`,
+      { cookie: cookies.company1 })).json()).delivery;
+    for (const detail of [client, company]) {
+      assert.equal(detail.commercial.items[0].name, "Produto");
+      assert.equal(detail.commercial.items[0].nameSource, "catalog_reference");
+      assert.equal(detail.commercial.items[0].unitPriceCents, 1000);
+      assert.equal(detail.commercial.items[0].subtotalCents, 1000);
+      assert.equal(detail.commercial.productsTotalCents, 1000);
+      assert.equal(detail.commercial.freightTotalCents, 1000);
+    }
+    db.prepare("UPDATE products SET name = 'Produto renomeado', price_cents = 2500, is_available = 0 WHERE id = ?")
+      .run(product);
+    const preserved = (await (await request(`/api/company/deliveries/${id}`,
+      { cookie: cookies.company1 })).json()).delivery.commercial;
+    assert.equal(preserved.items[0].name, "Produto renomeado");
+    assert.equal(preserved.items[0].nameSource, "catalog_reference");
+    assert.equal(preserved.items[0].unitPriceCents, 1000);
+    assert.equal(preserved.productsTotalCents, 1000);
+    assert.equal(db.prepare("SELECT name_snapshot FROM order_items WHERE order_id = ?")
+      .get(completed.delivery.orderId).name_snapshot, null);
+    db.prepare("UPDATE order_items SET name_snapshot = 'Produto histórico' WHERE order_id = ?")
+      .run(completed.delivery.orderId);
+    for (const [path, cookie] of [[`/api/client/deliveries/${id}`, cookies.client1],
+      [`/api/company/deliveries/${id}`, cookies.company1]]) {
+      const detail = (await (await request(path, { cookie })).json()).delivery.commercial;
+      assert.equal(detail.items[0].name, "Produto histórico");
+      assert.equal(detail.items[0].nameSource, "historical");
+      assert.equal(detail.items[0].unitPriceCents, 1000);
+    }
+    db.prepare("UPDATE products SET name = 'Produto', price_cents = 1000, is_available = 1 WHERE id = ?")
+      .run(product);
+
+    assert.equal((await post(cookies.courier1, id, "arrive-pickup")).status, 200);
+    assert.equal((await post(cookies.courier1, id, "collect")).status, 200);
+    assert.equal((await post(cookies.courier1, id, "arrive-destination")).status, 200);
+    assert.equal((await post(cookies.courier1, id, "confirm",
+      { code: completed.confirmationCode })).status, 200);
+    db.prepare("UPDATE couriers SET is_online = 0 WHERE user_id = ?").run(courier1);
+    const historyResponse = await request("/api/courier/deliveries/history", { cookie: cookies.courier1 });
+    assert.equal(historyResponse.status, 200);
+    const own = (await historyResponse.json()).deliveries.find((item) => item.deliveryId === id);
+    assert.equal(own.orderId, completed.delivery.orderId);
+    assert.equal(own.attempts[0].status, "completed");
+    assert.equal(own.participationResult, "completed");
+    assert.equal(own.financial.totalReceivedCents, 700);
+    assert.equal(own.financial.status, "registered");
+    assert.equal(JSON.stringify(own).includes("confirmationCode"), false);
+    assert.equal(Object.hasOwn(own, "destination"), false);
+    assert.equal(JSON.stringify(own).includes("positions"), false);
+    assert.equal((await request("/api/courier/deliveries/history", { cookie: cookies.client1 })).status, 403);
+    assert.equal((await request("/api/courier/deliveries/history")).status, 401);
+    for (const cookie of [cookies.courier2, cookies.otherCourier, cookies.offline]) {
+      const response = await request("/api/courier/deliveries/history", { cookie });
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).deliveries.some((item) => item.deliveryId === id), false);
+    }
+    db.prepare("UPDATE couriers SET is_online = 1 WHERE user_id = ?").run(courier1);
+
+    const reassigned = createDelivery();
+    const switchedId = reassigned.delivery.id;
+    assert.equal((await post(cookies.courier1, switchedId, "accept")).status, 200);
+    assert.equal((await post(cookies.courier1, switchedId, "fail", { reason: "Falha de teste" })).status, 200);
+    assert.equal((await post(cookies.courier2, switchedId, "accept")).status, 200);
+    const previous = (await (await request("/api/courier/deliveries/history",
+      { cookie: cookies.courier1 })).json()).deliveries.find((item) => item.deliveryId === switchedId);
+    assert.ok(previous.events.some((event) => event.eventType === "courier_failed_before_pickup"));
+    assert.equal(previous.financial.totalReceivedCents, 0);
+    assert.equal(previous.financial.status, "none");
+    assert.equal(previous.participationResult, "failed_before_pickup");
+    assert.equal(previous.events.some((event) => event.eventType === "delivery_accepted"), true);
+    const secondBeforeCompletion = (await (await request("/api/courier/deliveries/history",
+      { cookie: cookies.courier2 })).json()).deliveries;
+    assert.equal(secondBeforeCompletion.some((item) => item.deliveryId === switchedId), false);
+    assert.equal((await post(cookies.courier2, switchedId, "arrive-pickup")).status, 200);
+    assert.equal((await post(cookies.courier2, switchedId, "collect")).status, 200);
+    assert.equal((await post(cookies.courier2, switchedId, "arrive-destination")).status, 200);
+    assert.equal((await post(cookies.courier2, switchedId, "confirm",
+      { code: reassigned.confirmationCode })).status, 200);
+    const second = (await (await request("/api/courier/deliveries/history",
+      { cookie: cookies.courier2 })).json()).deliveries.find((item) => item.deliveryId === switchedId);
+    assert.equal(second.attempts[0].status, "completed");
+    assert.equal(second.events.some((event) => event.eventType === "courier_failed_before_pickup"), false);
+    const cancelled = createDelivery(company1, client1, true);
+    assert.equal((await post(cookies.courier1, cancelled.delivery.id, "accept")).status, 200);
+    const cancellation = await request(`/api/client/deliveries/${cancelled.delivery.id}/cancel`,
+      { cookie: cookies.client1, method: "POST", body: {} });
+    assert.equal(cancellation.status, 200);
+    const cancelledParticipation = (await (await request("/api/courier/deliveries/history",
+      { cookie: cookies.courier1 })).json()).deliveries.find((item) =>
+      item.deliveryId === cancelled.delivery.id);
+    assert.ok(cancelledParticipation);
+    assert.deepEqual(cancelledParticipation.attempts, []);
+    assert.equal(cancelledParticipation.financial.status, "none");
+    assert.equal(cancelledParticipation.participationResult, "cancelled_before_pickup");
+    assert.equal(cancelledParticipation.events.some((event) => event.eventType === "delivery_accepted"), true);
+    assert.equal((await request(`/api/courier/deliveries/${id}/tracking-state`,
+      { cookie: cookies.courier1 })).status, 404);
+  });
+
   await context.test("falha no evento da coleta desfaz tentativa, horário e transição", async () => {
     const item = createDelivery();
     await post(cookies.courier1, item.delivery.id, "accept");

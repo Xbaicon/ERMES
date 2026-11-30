@@ -321,9 +321,10 @@ function apply(row, adjustment, proposedItems, actorId, timestamp, paying) {
   }
   db.prepare("DELETE FROM order_items WHERE order_id = ?").run(row.orderId);
   const insert = db.prepare(`INSERT INTO order_items
-    (order_id, product_id, quantity, unit_price_cents, unit_weight_kg) VALUES (?, ?, ?, ?, ?)`);
+    (order_id, product_id, quantity, unit_price_cents, unit_weight_kg, name_snapshot)
+    VALUES (?, ?, ?, ?, ?, ?)`);
   for (const item of proposedItems) {
-    insert.run(row.orderId, item.productId, item.quantity, item.unitPriceCents, item.unitWeightKg);
+    insert.run(row.orderId, item.productId, item.quantity, item.unitPriceCents, item.unitWeightKg, item.name);
   }
   const updated = db.prepare(`UPDATE orders SET items_total_cents = ?, freight_total_cents = ?,
     version = version + 1, updated_at = ? WHERE id = ? AND version = ?`)

@@ -11,14 +11,76 @@ function element() {
   };
 }
 
-function panelFixture({ courierFinancial = false } = {}) {
+function panelFixture({ courierFinancial = false, courierHistory = false } = {}) {
   const elements = new Map([
     ["[data-delivery-list]", element()], ["[data-delivery-detail]", element()],
     ["[data-delivery-message]", element()], ["[data-delivery-reload]", element()],
   ]);
   if (courierFinancial) elements.set("[data-courier-financial]", element());
+  if (courierHistory) elements.set("[data-courier-history]", element());
   return { panel: { hidden: true, querySelector: (selector) => elements.get(selector) }, elements };
 }
+
+test("composição comercial mostra snapshots aos perfis autorizados e oculta valores do motoboy", async () => {
+  const commercial = { items: [{ name: "Produto <A>", nameSource: "historical", quantity: 2,
+    unitPriceCents: 1250, subtotalCents: 2500 }], productsTotalCents: 2500,
+  freightTotalCents: null };
+  for (const role of ["client", "company"]) {
+    const html = await renderedDelivery(role, { ...delivery, commercial });
+    assert.match(html, /Produto &lt;A&gt;/);
+    assert.match(html, /nome preservado no Pedido/);
+    assert.match(html, /R\$\u00a012,50/);
+    assert.match(html, /R\$\u00a025,00/);
+    assert.match(html, /Frete:<\/strong> sem valor preservado/);
+    assert.doesNotMatch(html, /Produto <A>/);
+  }
+  const courier = await renderedDelivery("courier", { ...delivery, commercial });
+  assert.doesNotMatch(courier, /Produto &lt;A&gt;|Composição do Pedido|R\$\u00a012,50/);
+});
+
+test("composição diferencia nome atual de catálogo e nome indisponível no histórico", async () => {
+  const commercial = { items: [
+    { name: "Atual <B>", nameSource: "catalog_reference", quantity: 1, unitPriceCents: 500, subtotalCents: 500 },
+    { name: null, nameSource: "unavailable", quantity: 2, unitPriceCents: 300, subtotalCents: 600 },
+  ], productsTotalCents: 1100, freightTotalCents: 0 };
+  const html = await renderedDelivery("company", { ...delivery, commercial });
+  assert.match(html, /Atual &lt;B&gt; \(nome atual do catálogo; nome histórico não preservado\)/);
+  assert.match(html, /Nome indisponível no histórico/);
+  assert.match(html, /Frete:<\/strong> R\$\u00a00,00/);
+  assert.doesNotMatch(html, /Atual <B>/);
+});
+
+test("histórico do motoboy fica acessível offline sem reabrir dados geográficos", async () => {
+  const { panel, elements } = panelFixture({ courierHistory: true });
+  const originalDocument = globalThis.document;
+  globalThis.document = { querySelector: () => panel, addEventListener() {} };
+  const entry = { deliveryId: 27, orderId: 31, companyName: "Empresa <B>",
+    participationResult: "completed",
+    attempts: [{ attemptNumber: 1, status: "completed", startedAt: "2026-11-01", endedAt: "2026-11-02", endReason: null }],
+    events: [{ eventType: "delivery_completed", occurredAt: "2026-11-02" }],
+    financial: { status: "registered", entries: [{ amountCents: 701, reason: "delivery_completed",
+      occurredAt: "2026-11-02" }], totalReceivedCents: 701 } };
+  try {
+    await setupDeliveryPanel({ role: "courier",
+      api: async (path) => ({
+        "/api/courier/deliveries/available": { deliveries: [] },
+        "/api/courier/deliveries/current": { delivery: null },
+        "/api/courier/availability": { isOnline: false },
+        "/api/courier/deliveries/history": { deliveries: [entry] },
+        "/api/courier/financial-entries": { entries: [], totalReceivedCents: 0 },
+      })[path],
+      escapeHtml: (value) => String(value).replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+      showMessage() {},
+    });
+    const history = elements.get("[data-courier-history]");
+    assert.match(history.innerHTML, /Entrega #27 · Pedido #31/);
+    history.listener("click")({ target: { closest: () => ({ dataset: { historyId: "27" } }) } });
+    assert.match(history.innerHTML, /Resultado da participação:<\/strong> Concluída/);
+    assert.match(history.innerHTML, /Empresa &lt;B&gt;/);
+    assert.match(history.innerHTML, /R\$\u00a07,01/);
+    assert.doesNotMatch(history.innerHTML, /tracking|latitude|longitude|Empresa <B>/);
+  } finally { globalThis.document = originalDocument; }
+});
 
 const delivery = {
   id: 8, orderId: 12, status: "available", invalidCodeAttempts: 0,
