@@ -1,12 +1,14 @@
 import { normalizeAddress } from "./address.js";
 
 export class FreightServiceError extends Error {
-  constructor(message, statusCode = 503) {
+  constructor(message, statusCode = 503, kind = "provider") {
     super(message);
     this.statusCode = statusCode;
+    this.kind = kind;
   }
 }
-const providerError = (message, statusCode) => new FreightServiceError(message, statusCode);
+const providerError = (message, statusCode, kind) => new FreightServiceError(message, statusCode, kind);
+const timeoutError = () => providerError("A consulta de localização demorou demais. Tente novamente.", 503, "timeout");
 const inflight = new Map();
 const quotas = new Map();
 let pending = 0;
@@ -40,18 +42,87 @@ async function remoteJson(url, { key, timeout = 6500, unavailable = "Serviço de
   if (pending >= 6) throw providerError("Serviço de localização ocupado. Tente novamente.", 503);
   pending++;
   const promise = (async () => {
+    const signal = AbortSignal.timeout(timeout);
     try {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeout), headers: { Accept: "application/json" }, cache: "no-store" });
-      if (response.status === 429) throw providerError("O serviço de localização atingiu o limite de consultas.", 503);
+      const response = await fetchImpl(url, { signal, headers: { Accept: "application/json" }, cache: "no-store" });
+      if (response.status === 401 || response.status === 403) {
+        throw providerError("Serviço de localização não autorizado. Verifique a configuração.", 503, "authentication");
+      }
+      if (response.status === 429) throw providerError("O serviço de localização atingiu o limite de consultas.", 503, "rate_limit");
       if (!response.ok) throw providerError(unavailable);
       return await response.json();
     } catch (error) {
       if (error instanceof FreightServiceError) throw error;
-      throw providerError(unavailable);
-    } finally { pending--; inflight.delete(key); }
+      if (signal.aborted || error?.name === "TimeoutError") {
+        throw timeoutError();
+      }
+      throw providerError(unavailable, 503, "connection");
+    }
   })();
   inflight.set(key, promise);
-  return promise;
+  try { return await promise; }
+  finally { pending--; inflight.delete(key); }
+}
+
+// The transport has a fixed lifetime. Each caller owns only its own wait.
+const sharedGeocoding = new Map();
+
+function sharedGeocodingJson(url, { key, timeout, callerSignal, fetchImpl = globalThis.fetch }) {
+  let entry = sharedGeocoding.get(key);
+  if (!entry) {
+    if (pending >= 6) throw providerError("Serviço de localização ocupado. Tente novamente.", 503);
+    pending++;
+    const controller = new AbortController();
+    const transportSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
+    entry = { controller, subscribers: 0 };
+    const current = entry;
+    entry.promise = (async () => {
+      let onAbort;
+      try {
+        const aborted = new Promise((_, reject) => {
+          onAbort = () => reject(timeoutError());
+          transportSignal.addEventListener("abort", onAbort, { once: true });
+          if (transportSignal.aborted) onAbort();
+        });
+        return await Promise.race([(async () => {
+          const response = await fetchImpl(url, { signal: transportSignal, headers: { Accept: "application/json" }, cache: "no-store" });
+          if (response.status === 401 || response.status === 403) {
+            throw providerError("Serviço de localização não autorizado. Verifique a configuração.", 503, "authentication");
+          }
+          if (response.status === 429) throw providerError("O serviço de localização atingiu o limite de consultas.", 503, "rate_limit");
+          if (!response.ok) throw providerError("Serviço de localização indisponível.");
+          return await response.json();
+        })(), aborted]);
+      } catch (error) {
+        if (error instanceof FreightServiceError) throw error;
+        if (transportSignal.aborted || error?.name === "TimeoutError") throw timeoutError();
+        throw providerError("Serviço de localização indisponível.", 503, "connection");
+      } finally {
+        transportSignal.removeEventListener("abort", onAbort);
+        pending--;
+        if (sharedGeocoding.get(key) === current) sharedGeocoding.delete(key);
+      }
+    })();
+    // An abandoned transport can settle after its last subscriber leaves.
+    entry.promise.catch(() => {});
+    sharedGeocoding.set(key, entry);
+  }
+  entry.subscribers++;
+  const current = entry;
+  let abort;
+  return new Promise((resolve, reject) => {
+    abort = () => reject(timeoutError());
+    callerSignal.addEventListener("abort", abort, { once: true });
+    if (callerSignal.aborted) abort();
+    current.promise.then(resolve, reject).finally(() => {});
+  }).finally(() => {
+    callerSignal.removeEventListener("abort", abort);
+    current.subscribers--;
+    if (current.subscribers === 0) {
+      if (sharedGeocoding.get(key) === current) sharedGeocoding.delete(key);
+      current.controller.abort();
+    }
+  });
 }
 
 const postalCache = new Map();
@@ -203,12 +274,27 @@ function equivalentLocation(left, right) {
 }
 
 export async function geocodeAddress(rawAddress, options = {}) {
+  const deadline = performance.now() + 35_000;
   const address = normalizeAddress(rawAddress);
   const streetQuery = { street: address.street, city: address.city, state: address.state,
     country: "Brazil", filter: "countrycode:br", lang: "pt", limit: 8, format: "json" };
-  const search = async (params) => {
+  const search = async (params, timeout) => {
     const url = geoapifyUrl("geocode/search", params);
-    const data = await remoteJson(url, { key: `geo:${JSON.stringify(params)}`, ...options });
+    const now = performance.now();
+    const attemptDeadline = Math.min(deadline, now + timeout);
+    const remaining = Math.ceil(attemptDeadline - now);
+    if (remaining <= 0) throw timeoutError();
+    // Each caller owns its wait; a shared fetch keeps its own abort signal.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), remaining);
+    let data;
+    try {
+      data = await sharedGeocodingJson(url, {
+        ...options, key: `geo:${JSON.stringify(params)}`, timeout,
+        callerSignal: controller.signal,
+      });
+    } finally { clearTimeout(timer); }
+    if (performance.now() >= attemptDeadline) throw timeoutError();
     if (!Array.isArray(data?.results) || data.results.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
       throw providerError("Resposta de localização inválida. Tente novamente.");
     }
@@ -225,9 +311,15 @@ export async function geocodeAddress(rawAddress, options = {}) {
       matchType: item.rank?.match_type ?? null, eligible, kind, mismatch, unverified, numberMatch, adjustmentReference, provider: "geoapify",
       confirmationMethod: eligible ? "provider_visual" : null };
   };
-  const candidates = (await search({ ...streetQuery, housenumber: address.number, postcode: address.postalCode })).map(describe);
+  let primary = [];
+  try {
+    primary = await search({ ...streetQuery, housenumber: address.number, postcode: address.postalCode }, 15_000);
+  } catch (error) {
+    if (error.kind !== "timeout") throw error;
+  }
+  const candidates = primary.map(describe);
   if (!candidates.some(({ kind }) => kind !== "incompatible")) {
-    const fallback = (await search(streetQuery)).map(describe);
+    const fallback = (await search(streetQuery, 20_000)).map(describe);
     candidates.push(...fallback.filter(({ kind }) => kind !== "incompatible"));
   }
   const byQuality = candidates.sort((left, right) =>
@@ -236,8 +328,10 @@ export async function geocodeAddress(rawAddress, options = {}) {
     || left.mismatch.length - right.mismatch.length
     || left.unverified.length - right.unverified.length
     || (right.confidence ?? 0) - (left.confidence ?? 0));
-  return byQuality.filter((candidate, index) => !byQuality.slice(0, index)
+  const result = byQuality.filter((candidate, index) => !byQuality.slice(0, index)
     .some((earlier) => equivalentLocation(candidate, earlier)));
+  if (performance.now() >= deadline) throw timeoutError();
+  return result;
 }
 
 export async function verifyAdjustedLocation(address, initial, { latitude, longitude }, options = {}) {

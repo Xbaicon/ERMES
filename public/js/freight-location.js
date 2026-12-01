@@ -110,6 +110,9 @@ export function createLocationChooser(container, { api, requestPath, requestBody
     clear();
     const current = generation;
     status.textContent = "Buscando localizações…";
+    const slowNotice = setTimeout(() => {
+      if (current === generation) status.textContent = "A consulta está demorando. Aguarde enquanto buscamos uma localização compatível…";
+    }, 3000);
     try {
       const { locations } = await request();
       if (current !== generation) return;
@@ -188,6 +191,7 @@ export function createLocationChooser(container, { api, requestPath, requestBody
         choices.append(card);
       });
     } catch (error) { if (current === generation) status.textContent = error.message; }
+    finally { clearTimeout(slowNotice); }
   }
   return { load, clear };
 }

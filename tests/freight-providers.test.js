@@ -211,6 +211,92 @@ test("busca por logradouro recupera referência aproximada sem substituir o CEP 
   }
 });
 
+test("timeout da busca completa aciona alternativa e mantém validação cadastral", async () => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  const calls = [];
+  const timedOut = Object.assign(new Error("fixture timeout"), { name: "TimeoutError" });
+  try {
+    const results = await geocodeAddress(address, { fetchImpl: async (url) => {
+      const params = new URL(url).searchParams;
+      calls.push(params);
+      if (params.has("housenumber")) throw timedOut;
+      return response({ results: [found] });
+    } });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].get("postcode"), address.postalCode);
+    assert.equal(calls[1].has("postcode"), false);
+    assert.equal(results[0].kind, "precise");
+    assert.equal(results[0].interpreted.number, address.number);
+    assert.equal(results[0].interpreted.postalCode, "01001-000");
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
+test("alternativa recebe até vinte segundos e respeita orçamento total", async (t) => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  const actualTimeout = AbortSignal.timeout;
+  const timeouts = [];
+  t.mock.method(AbortSignal, "timeout", (milliseconds) => {
+    timeouts.push(milliseconds);
+    return actualTimeout(milliseconds);
+  });
+  let now = Date.now();
+  t.mock.method(performance, "now", () => now);
+  try {
+    const results = await geocodeAddress(address, { fetchImpl: async (url, { signal }) => {
+      assert.equal(signal.aborted, false);
+      if (new URL(url).searchParams.has("housenumber")) {
+        now += 15_000;
+        throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+      }
+      now += 12_852;
+      return response({ results: [found] });
+    } });
+    assert.equal(results[0].eligible, true);
+    assert.deepEqual(timeouts, [15_000, 20_000]);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
+test("timeout duplo falha, autenticação e limite não repetem, alternativa incompatível não confirma", async () => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  const timeout = Object.assign(new Error("timeout"), { name: "TimeoutError" });
+  try {
+    let calls = 0;
+    await assert.rejects(geocodeAddress(address, { fetchImpl: async () => {
+      calls++;
+      throw timeout;
+    } }), (error) => error.kind === "timeout" && error.statusCode === 503);
+    assert.equal(calls, 2);
+    for (const [status, kind] of [[401, "authentication"], [403, "authentication"], [429, "rate_limit"]]) {
+      calls = 0;
+      await assert.rejects(geocodeAddress(address, { fetchImpl: async () => {
+        calls++;
+        return { ok: false, status };
+      } }), (error) => error.kind === kind && error.statusCode === 503);
+      assert.equal(calls, 1);
+    }
+    calls = 0;
+    const incompatible = await geocodeAddress(address, { fetchImpl: async (url) => {
+      calls++;
+      if (new URL(url).searchParams.has("housenumber")) throw timeout;
+      return response({ results: [{ ...found, street: "Outra rua", postcode: "99999-999" }] });
+    } });
+    assert.equal(calls, 2);
+    assert.deepEqual(incompatible, []);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
 test("normalização das 27 UFs aceita sigla ou nome e rejeita contradições", () => {
   const states = [
     ["AC", "Acre"], ["AL", "Alagoas"], ["AP", "Amapá"], ["AM", "Amazonas"], ["BA", "Bahia"],
@@ -287,5 +373,153 @@ test("ajuste exige referência compacta, limita deslocamento e verifica número 
     await assert.rejects(verifyAdjustedLocation(cadastral, narrow, { ...selection, latitude: reference.lat + 0.0006 }), { statusCode: 422 });
   } finally {
     if (prior === undefined) delete process.env.GEOAPIFY_API_KEY; else process.env.GEOAPIFY_API_KEY = prior;
+  }
+});
+
+test("prazo monotônico cobre leitura, processamento e limite final", async (t) => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  try {
+    for (const [readEnd, processingEnd, withinBudget] of [
+      [27_852, 27_852, true], [34_999, 34_999, true],
+      [35_001, 35_001, false], [36_000, 36_000, false], [34_999, 35_001, false],
+    ]) {
+      now = 0;
+      const result = geocodeAddress(address, { fetchImpl: async (url) => {
+        if (url.searchParams.has("postcode")) {
+          now = 15_000;
+          throw new DOMException("timeout", "TimeoutError");
+        }
+        return { ok: true, json: async () => {
+          now = readEnd;
+          return { results: [{ ...found, get place_id() { now = processingEnd; return "fixture"; } }] };
+        } };
+      } });
+      if (withinBudget) assert.equal((await result)[0].eligible, true);
+      else await assert.rejects(result, { kind: "timeout", statusCode: 503 });
+    }
+    assert.equal((await geocodeAddress(address, { fetchImpl: async () => response({ results: [found] }) }))[0].eligible, true);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
+test("consulta compartilhada respeita o tempo restante de cada solicitante", async (t) => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const primary = Promise.withResolvers();
+  const alternative = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let sharedCalls = 0;
+  const options = { fetchImpl: async (url) => {
+    if (url.searchParams.has("postcode")) {
+      return url.searchParams.get("housenumber") === "11" ? primary.promise : response({ results: [] });
+    }
+    sharedCalls++;
+    started.resolve();
+    return alternative.promise;
+  } };
+  try {
+    const first = geocodeAddress({ ...address, number: "11" }, options);
+    now = 19_000;
+    const second = geocodeAddress(address, options);
+    await started.promise;
+    now = 20_000;
+    primary.reject(new DOMException("timeout", "TimeoutError"));
+    await new Promise((resolve) => setImmediate(resolve));
+    now = 35_000;
+    t.mock.timers.tick(15_000);
+    await assert.rejects(first, { kind: "timeout" });
+    alternative.resolve(response({ results: [found] }));
+    assert.equal((await second)[0].eligible, true);
+    assert.equal(sharedCalls, 1);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
+test("primeiro solicitante expira e segundo conclui a consulta compartilhada", async (t) => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  let now = 0;
+  const timers = [];
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    const timer = { callback, deadline: now + delay, cancelled: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer) => { timer.cancelled = true; });
+  const primary = Promise.withResolvers();
+  const alternative = Promise.withResolvers();
+  let calls = 0;
+  const fetchImpl = async (url, { signal }) => {
+    if (url.searchParams.has("postcode")) {
+      return url.searchParams.get("housenumber") === "11" ? primary.promise : response({ results: [] });
+    }
+    calls++;
+    assert.equal(signal.aborted, false);
+    return alternative.promise;
+  };
+  try {
+    const first = geocodeAddress({ ...address, number: "11" }, { fetchImpl });
+    now = 19_000;
+    const second = geocodeAddress(address, { fetchImpl });
+    await new Promise((resolve) => setImmediate(resolve));
+    now = 20_000;
+    primary.reject(new DOMException("timeout", "TimeoutError"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 1);
+    now = 35_000;
+    for (const timer of timers) {
+      if (!timer.cancelled && timer.deadline <= now) timer.callback();
+    }
+    await assert.rejects(first, { kind: "timeout" });
+    alternative.resolve(response({ results: [found] }));
+    assert.equal((await second)[0].eligible, true);
+    assert.equal(calls, 1);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
+  }
+});
+
+test("último solicitante cancela transporte e permite nova consulta", async (t) => {
+  const previous = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  let now = 0;
+  const timers = [];
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+    const timer = { callback, deadline: now + delay, cancelled: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer) => { timer.cancelled = true; });
+  let aborted = false;
+  try {
+    const pending = geocodeAddress(address, { fetchImpl: async (_, { signal }) => {
+      signal.addEventListener("abort", () => { aborted = true; });
+      return new Promise(() => {});
+    } });
+    now = 15_000;
+    for (const timer of timers) if (!timer.cancelled && timer.deadline <= now) timer.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    now = 35_000;
+    for (const timer of timers) if (!timer.cancelled && timer.deadline <= now) timer.callback();
+    await assert.rejects(pending, { kind: "timeout" });
+    assert.equal(aborted, true);
+    const again = await geocodeAddress(address, { fetchImpl: async () => response({ results: [found] }) });
+    assert.equal(again[0].eligible, true);
+  } finally {
+    if (previous === undefined) delete process.env.GEOAPIFY_API_KEY;
+    else process.env.GEOAPIFY_API_KEY = previous;
   }
 });

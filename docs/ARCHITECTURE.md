@@ -631,7 +631,22 @@ bancos SQLite existentes sem reescrever o CHECK histórico de `paid_at`.
 
 Proteções atuais em memória: até 8 chamadas públicas e 30 autenticadas por
 identidade/minuto, no máximo 6 consultas externas concorrentes, deduplicação de
-consultas simultâneas equivalentes, timeout de 6,5 s, token por 10 min. Não há
+consultas simultâneas equivalentes, timeout de 6,5 s para ViaCEP e rotas,
+token por 10 min. Na geocodificação, a consulta estruturada completa tem até
+15 s. Um timeout ou a ausência de candidatos compatíveis permite uma única
+consulta estruturada sem número e CEP, com até 20 s e orçamento total máximo
+de 35 s medido por relógio monotônico. Cada solicitante tem seu próprio prazo,
+inclusive ao compartilhar uma consulta. A leitura do corpo e o processamento
+dos candidatos entram nesse orçamento. O processamento síncrono pode terminar
+após o prazo; nesse caso o resultado é descartado antes do retorno.
+O transporte geográfico compartilhado possui prazo próprio de 15 s ou 20 s,
+contado desde sua criação. A expiração de um solicitante encerra apenas sua
+espera; o transporte continua para os demais solicitantes até seu próprio
+prazo ou até não haver ninguém aguardando. Ao ser cancelado, libera o registro
+de deduplicação e a vaga de concorrência.
+O endereço cadastral completo continua sendo usado para avaliar cada
+candidato. Falhas de autenticação ou limite do provedor não acionam a alternativa.
+Não há
 cache permanente de respostas de geocodificação/rota. No deploy serverless da
 Vercel, cotas em memória são locais a cada instância e **não garantem limite
 global**; antes de expor volumes altos, validar política do Geoapify e escolher

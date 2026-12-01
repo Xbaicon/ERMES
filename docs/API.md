@@ -1379,3 +1379,9 @@ Erro de validação: `400`; falta de autorização: `401/403`; objeto inexistent
 isolado: `404` (ou erro de pedido indisponível); versão, localização ou cotação
 incompatível: `409`; rota não encontrada ou ponto sem evidência geográfica suficiente: `422`; limite: `429`; provedor
 indisponível/sem chave: `503`. Respostas não incluem `GEOAPIFY_API_KEY`.
+Na busca de localizações, a consulta completa tem limite de 15 s. Após timeout
+ou ausência de candidatos compatíveis, uma consulta simplificada pode durar
+até 20 s, dentro do orçamento total de 35 s. Timeout definitivo, conexão
+indisponível, autenticação inválida e limite do provedor retornam mensagens
+públicas próprias, sem dados da requisição ao provedor. A interface sinaliza
+consultas demoradas enquanto aguarda a resposta.
