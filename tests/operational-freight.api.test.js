@@ -14,29 +14,45 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
   process.env.GEOAPIFY_API_KEY = "test-placeholder";
   process.env.NODE_ENV = "production";
   const address = { postalCode: "01001000", state: "SP", city: "São Paulo",
-    neighborhood: "Sé", street: "Praça da Sé", number: "10", complement: "" };
+    neighborhood: "Sé", street: "Rua Fictícia das Entregas", number: "10", complement: "" };
   const hit = [];
   globalThis.fetch = async (url) => {
     const parsed = new URL(url);
     hit.push(parsed.pathname);
+    if (parsed.pathname.includes("99999999")) return { ok: true, json: async () => ({ erro: "true" }) };
     if (parsed.hostname === "viacep.com.br") return { ok: true, json: async () => ({
-      cep: "01001-000", logradouro: "Praça da Sé", bairro: "Sé", localidade: "São Paulo", uf: "SP",
+      cep: "01001-000", logradouro: "Rua Fictícia das Entregas", bairro: "Sé", localidade: "São Paulo", uf: "SP",
     }) };
     if (parsed.pathname.endsWith("/geocode/search")) return { ok: true, json: async () => ({ results: [{
       place_id: "place-test", lat: -23.55, lon: -46.63, result_type: "building",
-      postcode: "01001-000", street: "Praça da Sé", housenumber: "10", city: "São Paulo",
+      postcode: "01001-000", street: "Rua Fictícia das Entregas", housenumber: "10", city: "São Paulo",
       suburb: "Sé", state_code: "SP", country_code: "br",
       rank: { confidence: 1, match_type: "full_match" },
     }, {
-      place_id: "wrong", lat: -23.6, lon: -46.7, result_type: "building",
-      postcode: "99999-999", street: "Praça da Sé", housenumber: "10", city: "São Paulo",
+      place_id: "approximate", lat: -23.55, lon: -46.63, result_type: "street",
+      bbox: { lat1: -23.551, lon1: -46.631, lat2: -23.549, lon2: -46.629 },
+      postcode: "99999-999", street: "Rua Fictícia das Entregas", city: "São Paulo",
       suburb: "Sé", state_code: "SP", country_code: "br",
       rank: { confidence: 1, match_type: "full_match" },
+    }, {
+      place_id: "homonym", lat: -23.6, lon: -46.7, result_type: "street",
+      postcode: "99999-999", street: address.street, city: "Santos",
+      suburb: "Sé", state_code: "SP", country_code: "br",
+      rank: { confidence: 0.8, match_type: "match_by_street" },
     }] }) };
+    if (parsed.pathname.endsWith("/geocode/reverse")) {
+      assert.equal(parsed.searchParams.get("format"), "json");
+      assert.equal(parsed.searchParams.get("limit"), "1");
+      const lat = Number(parsed.searchParams.get("lat"));
+      const lon = Number(parsed.searchParams.get("lon"));
+      return { ok: true, json: async () => ({ results: [{ place_id: "reverse-test", lat, lon,
+        result_type: "street", street: lat === -23.9 ? "Rua Incompatível" : address.street,
+        city: address.city, suburb: address.neighborhood, state_code: "SP", country_code: "br" }] }) };
+    }
     if (parsed.pathname.endsWith("/routing")) {
       assert.equal(parsed.searchParams.get("mode"), "motorcycle");
       assert.equal(parsed.searchParams.get("units"), "metric");
-      assert.equal(parsed.searchParams.get("waypoints"), "-23.55,-46.63|-23.55,-46.63");
+      assert.match(parsed.searchParams.get("waypoints"), /^-23\.55,-46\.63\|(?:-23\.55,-46\.63|-23\.5499,-46\.63)$/);
       return { ok: true, json: async () => ({ results: [{ distance: 6394, distance_units: "meters", time: 458.825 }] }) };
     }
     throw new Error("Unexpected remote request");
@@ -89,10 +105,35 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
   assert.equal(offer.status, 200, JSON.stringify(offer.body));
   assert.equal(offer.body.locations[0].eligible, true);
   assert.equal(offer.body.locations[1].eligible, false);
-  assert.equal(offer.body.locations[1].token, null);
+  assert.equal(offer.body.locations[1].kind, "approximate");
+  assert.ok(offer.body.locations[1].mismatch.includes("CEP"));
+  assert.ok(offer.body.locations[1].mismatch.includes("número"));
+  assert.equal(offer.body.locations[2].kind, "incompatible");
+  assert.equal(offer.body.locations[2].token, null);
+  const adjust = (path, actor, token, point = {}, extra = {}) => request(path, actor, {
+    ...extra, selection: { token, confirmed: true, latitude: -23.5499, longitude: -46.63, ...point },
+  });
+  const originCandidates = "/api/company/freight-location/candidates";
+  const approximate = offer.body.locations[1].token;
+  assert.equal((await request("/api/company/freight-location", responsible, { token: approximate })).status, 409);
+  assert.equal((await adjust(originCandidates, responsible, approximate, { confirmed: false })).status, 400);
+  assert.equal((await adjust(originCandidates, responsible, approximate, { latitude: 100 })).status, 400);
+  assert.equal((await adjust(originCandidates, responsible, approximate, { latitude: -23.9 })).status, 422);
+  const adjustedOrigin = await adjust(originCandidates, responsible, approximate);
+  assert.equal(adjustedOrigin.status, 200, JSON.stringify(adjustedOrigin.body));
+  const originConfirmation = await request("/api/company/freight-location", responsible, { token: adjustedOrigin.body.token });
+  assert.equal(originConfirmation.body.location.confirmationMethod, "manual_reverse");
+  assert.equal(originConfirmation.body.location.latitude, -23.5499);
+  assert.equal(originConfirmation.body.location.reverseEvidence.street, address.street);
   const originToken = offer.body.locations[0].token;
   assert.equal((await request("/api/company/freight-location", other, { token: originToken })).status, 403);
   assert.equal((await request("/api/company/freight-location", responsible, { token: originToken })).status, 200);
+  const companyAddressVariant = { ...Object.fromEntries(Object.entries(address).reverse()), postalCode: "01001-000",
+    city: "SÃO PAULO", complement: undefined };
+  db.prepare("UPDATE companies SET address_json = ? WHERE id = ?").run(JSON.stringify(companyAddressVariant), company);
+  const eligibleCompanies = await request("/api/public/freight/companies", null, undefined, "GET");
+  assert.ok(eligibleCompanies.body.companies.some(({ id }) => id === company));
+  assert.equal((await request("/api/company/freight-location", responsible, undefined, "GET")).body.confirmed, true);
   const draft = await request("/api/client/orders", client,
     { companyId: company, items: [{ productId: original, quantity: 1 }], destination: { type: "manual", address } });
   assert.equal(draft.status, 201, JSON.stringify(draft.body));
@@ -198,10 +239,17 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
     { companyId: company, items: [{ productId: original, quantity: 1 }], destination: { type: "manual", address } });
   assert.equal(second.status, 201);
   const secondId = second.body.order.id;
+  const secondPath = `/api/client/orders/${secondId}/freight-locations`;
+  assert.equal((await adjust(secondPath, client, destination.body.locations[1].token)).status, 409);
+  const secondOffer = await request(secondPath, client, {});
+  const secondSelection = await adjust(secondPath, client, secondOffer.body.locations[1].token);
+  assert.equal(secondSelection.status, 200, JSON.stringify(secondSelection.body));
+  const secondToken = secondSelection.body.token;
   let releaseRoute;
   const { quoteDraft } = await import("../src/operational-freight.js");
   const { updateDraftOrderItems } = await import("../src/orders.js");
-  const delayed = quoteDraft(client.id, secondId, destination.body.locations[0].token, {
+  const delayed = quoteDraft(client.id, secondId, secondToken, {
+    binding: JSON.stringify([`order:${secondId}`, hashToken("cliente")]),
     fetchImpl: async () => new Promise((resolve) => { releaseRoute = resolve; }),
   });
   for (let i = 0; i < 10 && !releaseRoute; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -213,21 +261,25 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
   assert.deepEqual({ ...db.prepare("SELECT route_snapshot_json AS route, freight_total_cents AS freight FROM orders WHERE id = ?")
     .get(secondId) }, { route: null, freight: null });
   assert.equal((await request(`/api/client/orders/${secondId}/freight-quote`, client,
-    { token: destination.body.locations[0].token })).status, 200);
+    { token: secondToken })).status, 200);
   delete process.env.GEOAPIFY_API_KEY;
   const unavailable = await request("/api/public/freight/locations", null, { address });
   assert.equal(unavailable.status, 503);
   assert.match(unavailable.body.error, /indisponível/);
   assert.doesNotMatch(unavailable.body.error, /apiKey|https:|test-placeholder/);
   assert.equal((await request(`/api/client/orders/${secondId}/freight-quote`, client,
-    { token: destination.body.locations[0].token })).status, 503);
+    { token: secondToken })).status, 503);
   assert.equal((await request(`/api/client/orders/${secondId}/submit`, client, { version: 2 })).status, 409);
   process.env.GEOAPIFY_API_KEY = "test-placeholder";
   const beforePublic = db.prepare("SELECT COUNT(*) AS n FROM orders").get().n;
   const beforeEntries = db.prepare("SELECT COUNT(*) AS n FROM financial_entries").get().n;
   const publicOffer = await request("/api/public/freight/locations", null, { address });
+  const publicPath = "/api/public/freight/locations";
+  assert.equal((await adjust(publicPath, null, approximate, {}, { address })).status, 409);
+  const publicSelection = await adjust(publicPath, null, publicOffer.body.locations[1].token, {}, { address });
+  assert.equal(publicSelection.status, 200);
   const estimate = await request("/api/public/freight/estimate", null, {
-    companyId: company, address, weightKg: 2, token: publicOffer.body.locations[0].token,
+    companyId: company, address, weightKg: 2, token: publicSelection.body.token,
   });
   assert.deepEqual(Object.keys(estimate.body).sort(), ["company", "estimate", "note"]);
   assert.deepEqual(Object.keys(estimate.body.company).sort(), ["id", "name"]);
@@ -236,10 +288,43 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orders").get().n, beforePublic);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM financial_entries").get().n, beforeEntries);
   assert.equal(JSON.stringify(estimate.body).includes(process.env.GEOAPIFY_API_KEY), false);
-  db.prepare("UPDATE companies SET status = 'blocked' WHERE id = ?").run(company);
+  assert.equal((await request("/api/addresses/postal/99999999", null, undefined, "GET")).status, 404);
+  const companyPath = "/api/company/freight-location";
+  const legacyId = insert("INSERT INTO companies(name,cnpj,email) VALUES ('Legado','12345678900001','legacy@local.test')");
+  const legacy = user("company", "legacy", legacyId);
+  const attendant = user("company", "atendente", company);
+  db.prepare("UPDATE users SET company_profile = 'ATENDENTE' WHERE id = ?").run(attendant.id);
+  assert.equal((await request(companyPath, legacy, undefined, "GET")).body.confirmed, false);
+  assert.equal((await request(originCandidates, legacy, {})).status, 400);
+  assert.equal((await request(companyPath, attendant, { address }, "PATCH")).status, 403);
+  assert.equal((await request(companyPath, other, { address }, "PATCH")).status, 403);
+  const archived = db.prepare("SELECT route_snapshot_json FROM orders WHERE id = ?").get(orderId).route_snapshot_json;
+  assert.equal((await request(companyPath, legacy, { address, companyId: company }, "PATCH")).status, 200);
+  assert.equal((await request(companyPath, responsible, undefined, "GET")).body.confirmed, true);
+  const registered = await request("/api/auth/register/company", null, {
+    companyName: "Empresa recém-cadastrada", cnpj: "00000000000272", companyEmail: "nova@local.test",
+    responsibleName: "Pessoa responsável", cpf: "123.456.789-09", accessEmail: "nova.responsavel@local.test",
+    password: "Senha123!", address,
+  });
+  assert.equal(registered.status, 201, JSON.stringify(registered.body));
+  const login = await nativeFetch(base + "/api/auth/login", { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "nova.responsavel@local.test", password: "Senha123!" }) });
+  const newCompany = { cookie: login.headers.get("set-cookie").split(";")[0] };
+  assert.equal((await request(companyPath, newCompany, undefined, "GET")).body.address.street, address.street);
+  assert.equal((await request(companyPath, newCompany, { token: originToken })).status, 409);
+  const newOffer = await request(originCandidates, newCompany, {});
+  assert.equal((await request(companyPath, newCompany, { token: newOffer.body.locations[0].token })).status, 200);
+  assert.equal((await request(companyPath, responsible, { address: { ...address, number: "11" } }, "PATCH")).body.confirmed, false);
+  assert.equal(db.prepare("SELECT route_snapshot_json FROM orders WHERE id = ?").get(orderId).route_snapshot_json, archived);
+  const registeredId = registered.body.companyId;
+  const refreshed = await request("/api/public/freight/companies", null, undefined, "GET");
+  assert.ok(refreshed.body.companies.some(({ id }) => id === registeredId));
+  assert.ok(!refreshed.body.companies.some(({ id }) => id === company || id === legacyId));
+  db.prepare("UPDATE companies SET status = 'blocked' WHERE id = ?").run(registeredId);
   const listing = await request("/api/public/freight/companies", null, undefined, "GET");
   assert.equal(listing.status, 200);
-  assert.equal(listing.body.companies.some(({ id }) => id === company), false);
+  assert.equal(listing.body.companies.some(({ id }) => id === registeredId), false);
   assert.ok(hit.some((path) => path.endsWith("/routing")));
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");

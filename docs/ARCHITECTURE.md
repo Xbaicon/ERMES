@@ -107,9 +107,17 @@ indisponível ou incompleto. A disponibilidade do provedor real precisa ser
 confirmada em navegador; testes simulados não provam aceitação dos tiles.
 Para trocar de provedor, configure as metatags `ermes-map-tile-url` (modelo
 `{z}/{x}/{y}`) e `ermes-map-tile-attribution` (texto) no documento
-`public/pages/painel.html`. Uma URL vazia desabilita os tiles e mantém o
-desenho do percurso. Selecione um serviço adequado ao volume e à política de
-privacidade da implantação. O navegador solicita tiles da área exibida, o que
+`public/pages/painel.html` para o painel e em `public/index.html` para o
+simulador. Uma URL vazia desabilita os tiles e mantém o desenho do percurso.
+No frete, confirme somente com tiles visíveis e o marcador na área do mapa.
+O padrão usa atribuição do OpenStreetMap, cache do navegador e referrer de
+origem em HTTPS. Respeite a política de uso do provedor e não redirecione
+requisições recusadas por outro domínio. Se o provedor padrão for inviável,
+uma opção a avaliar é o plano gratuito de mapas raster do Geoapify com
+credencial pública separada e restrita por origem, condicionado à quota,
+à atribuição e aos termos do plano. Nunca use a chave de rotas no HTML.
+Selecione um serviço adequado ao volume e à política de privacidade da
+implantação. O navegador solicita tiles da área exibida, o que
 pode informar ao provedor a área aproximada do mapa. A API de Entregas e seus
 dados permanecem no ERMES.
 

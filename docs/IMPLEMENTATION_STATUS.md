@@ -298,7 +298,18 @@ cadastral), Geoapify Geocoding (localização confirmável) e Geoapify Routing
 com peso dos snapshots, preserva a cotação em `route_snapshot_json` e
 `freight_total_cents` e exige ciência do cliente antes da confirmação comercial.
 Clientes e empresas veem frete e total; o simulador público FRONT-01 estima sem
-Pedido ou lançamento. O painel do RESPONSAVEL permite confirmar a origem.
+Pedido ou lançamento. O painel do RESPONSAVEL permite cadastrar,
+editar e confirmar a origem. O mapa do frete usa a configuração da Baseline 0.3
+e bloqueia confirmação sem mapa-base visível. Origem, destino e simulador
+aceitam ajuste manual quando há evidência de logradouro e região na consulta
+e na geocodificação reversa. A listagem pública usa comparação canônica dos
+endereços cadastrados e confirmados.
+
+As correções direcionadas R2 bloqueiam numeração contraditória na reversa,
+limitam o ajuste à referência geográfica validada no servidor e reconhecem as
+27 UFs por sigla e nome. A tentativa visual é invalidada quando sua conferência
+muda durante a consulta. Os critérios e limites estão em `docs/API.md`.
+A validação prática continua pendente.
 
 Ajustes comerciais pré-coleta com rota histórica recalculam frete usando o peso
 proposto e lançam diferenças de produtos e frete separadamente. Pedidos já

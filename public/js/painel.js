@@ -95,20 +95,61 @@ import { createLocationChooser } from "./freight-location.js";
 
   async function setupCompany(user) {
     const canAdminister = user.companyProfile === "RESPONSAVEL";
+    const freightLocation = document.querySelector("[data-company-freight-location]");
+    freightLocation.hidden = !canAdminister;
     if (canAdminister) {
-      const status = document.querySelector("[data-company-location-status]");
-      const chooser = createLocationChooser(document.querySelector("[data-company-location-choices]"), {
+      const status = freightLocation.querySelector("[data-company-location-status]");
+      const form = freightLocation.querySelector("[data-company-freight-address]");
+      const message = form.querySelector("[data-company-address-message]");
+      const search = freightLocation.querySelector("[data-company-location-search]");
+      const save = form.querySelector('button[type="submit"]');
+      const fields = ["postalCode", "street", "number", "complement", "neighborhood", "city", "state"];
+      const inputs = fields.map((field) => form.elements[field]);
+      const setAddressReadOnly = (readOnly) => inputs.forEach((input) => { input.readOnly = readOnly; });
+      setAddressReadOnly(true);
+      const renderAddress = ({ address, confirmed }) => {
+        for (const field of fields) form.elements[field].value = address?.[field] ?? "";
+        search.disabled = !fields.filter((field) => field !== "complement").every((field) => address?.[field]);
+        status.textContent = confirmed ? "Localização confirmada para cotações." : search.disabled
+          ? "Cadastre e salve o endereço do estabelecimento para localizar no mapa."
+          : "Confira e confirme a localização no mapa antes de cotar frete.";
+      };
+      bindPostalLookup(form, { api });
+      const chooser = createLocationChooser(freightLocation.querySelector("[data-company-location-choices]"), {
         api, requestPath: "/api/company/freight-location/candidates",
-        onConfirm: async (token) => {
+        onConfirm: async (token, isCurrent) => {
           await api("/api/company/freight-location", { method: "POST", body: JSON.stringify({ token }) });
-          status.textContent = "Localização do estabelecimento confirmada.";
+          if (isCurrent()) status.textContent = "Localização do estabelecimento confirmada.";
         },
       });
-      document.querySelector("[data-company-location-search]").addEventListener("click", () => chooser.load());
+      form.addEventListener("input", () => {
+        chooser.clear();
+        search.disabled = true;
+        status.textContent = "Salve o endereço antes de conferir a localização.";
+      });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (save.disabled) return;
+        const address = Object.fromEntries(fields.map((field) => [field, form.elements[field].value]));
+        save.disabled = true;
+        chooser.clear();
+        search.disabled = true;
+        message.textContent = "Salvando endereço…";
+        setAddressReadOnly(true);
+        try {
+          renderAddress(await api("/api/company/freight-location", { method: "PATCH", body: JSON.stringify({ address }) }));
+          message.textContent = "Endereço salvo.";
+        } catch (error) { message.textContent = error.message; }
+        finally {
+          setAddressReadOnly(false);
+          save.disabled = false;
+        }
+      });
+      search.addEventListener("click", () => chooser.load());
       document.addEventListener("ermes:logout", () => chooser.clear(), { once: true });
-      api("/api/company/freight-location").then(({ confirmed }) => {
-        status.textContent = confirmed ? "Localização confirmada para cotações." : "Confirme a localização antes de cotar frete.";
-      }).catch((error) => { status.textContent = error.message; });
+      api("/api/company/freight-location").then(renderAddress)
+        .catch((error) => { status.textContent = error.message; })
+        .finally(() => { setAddressReadOnly(false); save.disabled = false; });
     }
     document.querySelector("[data-product-form]").hidden = !canAdminister;
     const productForm = document.querySelector("[data-product-form]");

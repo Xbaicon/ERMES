@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateFreightFromRoute, DEFAULT_FREIGHT_CONFIG } from "../src/freight.js";
 import { assessGeocoding, geocodeAddress, limitExternalUse, lookupPostalCode,
-  motorcycleRoute, normalizePostalCode } from "../src/freight-providers.js";
+  motorcycleRoute, normalizePostalCode, normalizeBrazilianState, assessHouseNumber, verifyAdjustedLocation } from "../src/freight-providers.js";
 
 const address = { postalCode: "01001000", state: "SP", city: "São Paulo", neighborhood: "Sé",
   street: "Praça da Sé", number: "10", complement: "" };
@@ -179,4 +179,113 @@ test("CEP compartilha consultas, limita visitantes e recupera cota após a janel
   assert.equal(calls, 2);
   for (let i = 0; i < 119; i++) limitExternalUse("postal-global", "all");
   await assert.rejects(lookupPostalCode("33333333", options), { statusCode: 429 });
+});
+
+test("busca por logradouro recupera referência aproximada sem substituir o CEP ou número", async () => {
+  const prior = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  const cadastral = { ...address, street: "Rua Fictícia dos Testes" };
+  const reference = { ...found, street: cadastral.street, postcode: undefined, housenumber: undefined,
+    bbox: { lat1: -23.551, lon1: -46.635, lat2: -23.549, lon2: -46.633 },
+    result_type: "street", rank: { confidence: 0.8, match_type: "match_by_street", confidence_street_level: 0.9 } };
+  try {
+    const calls = [];
+    const locations = await geocodeAddress(cadastral, { fetchImpl: async (url) => {
+      const params = new URL(url).searchParams;
+      calls.push(params);
+      return response({ results: params.has("postcode") ? [] : [reference] });
+    } });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].get("housenumber"), "10");
+    assert.equal(calls[1].has("housenumber"), false);
+    assert.equal(locations[0].kind, "approximate");
+    assert.equal(locations[0].interpreted.postalCode, null);
+    assert.ok(locations[0].mismatch.includes("número"));
+    for (const change of [
+      { city: "Outro Município" }, { state_code: "RJ" }, { suburb: "Outro Bairro" },
+      { city: undefined }, { suburb: undefined }, { result_type: "city" },
+      { rank: { ...reference.rank, confidence: 0 } },
+    ]) assert.equal(assessGeocoding(cadastral, { ...reference, ...change }).kind, "incompatible");
+  } finally {
+    if (prior === undefined) delete process.env.GEOAPIFY_API_KEY; else process.env.GEOAPIFY_API_KEY = prior;
+  }
+});
+
+test("normalização das 27 UFs aceita sigla ou nome e rejeita contradições", () => {
+  const states = [
+    ["AC", "Acre"], ["AL", "Alagoas"], ["AP", "Amapá"], ["AM", "Amazonas"], ["BA", "Bahia"],
+    ["CE", "Ceará"], ["DF", "Distrito Federal"], ["ES", "Espírito Santo"], ["GO", "Goiás"],
+    ["MA", "Maranhão"], ["MT", "Mato Grosso"], ["MS", "Mato Grosso do Sul"], ["MG", "Minas Gerais"],
+    ["PA", "Pará"], ["PB", "Paraíba"], ["PR", "Paraná"], ["PE", "Pernambuco"], ["PI", "Piauí"],
+    ["RJ", "Rio de Janeiro"], ["RN", "Rio Grande do Norte"], ["RS", "Rio Grande do Sul"],
+    ["RO", "Rondônia"], ["RR", "Roraima"], ["SC", "Santa Catarina"], ["SP", "São Paulo"],
+    ["SE", "Sergipe"], ["TO", "Tocantins"],
+  ];
+  for (const [code, name] of states) {
+    const plain = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replaceAll(" ", "  ");
+    for (const variant of [name, plain, code.toLowerCase()]) {
+      assert.equal(normalizeBrazilianState(undefined, ` ${variant} `), code);
+      assert.equal(normalizeBrazilianState(code.toLowerCase(), variant), code);
+    }
+    assert.equal(normalizeBrazilianState(code, " "), code);
+    assert.equal(normalizeBrazilianState(" ", name), code);
+    assert.equal(normalizeBrazilianState(code, code === "SP" ? "Bahia" : "São Paulo"), null);
+    const candidate = assessGeocoding({ ...address, state: code }, { ...found, state_code: undefined, state: name });
+    assert.equal(candidate.eligible, true);
+  }
+  for (const name of [undefined, "Nordeste", "Norte", "Sudeste", "Estado desconhecido"]) {
+    assert.equal(normalizeBrazilianState(undefined, name), null);
+    assert.equal(assessGeocoding(address, { ...found, state_code: undefined, state: name }).kind, "incompatible");
+  }
+  assert.equal(normalizeBrazilianState("XX", "São Paulo"), null);
+});
+
+test("numeração diferencia equivalência, ausência e contradição preservando identificadores", () => {
+  for (const [expected, value] of [["10", "0010"], ["10A", "010 a"], ["10/2", " 10/2 "]]) {
+    assert.equal(assessHouseNumber(expected, value), "matching");
+  }
+  for (const missing of [undefined, null, "", "  "]) assert.equal(assessHouseNumber("9000", missing), "unknown");
+  for (const [expected, value] of [["9000", "10"], ["10A", "10B"], ["10/2", "102"], ["10-A", "10A"], ["10", "10 fundos"]]) {
+    assert.equal(assessHouseNumber(expected, value), "contradictory");
+  }
+});
+
+test("ajuste exige referência compacta, limita deslocamento e verifica número e UF na reversa", async () => {
+  const prior = process.env.GEOAPIFY_API_KEY;
+  process.env.GEOAPIFY_API_KEY = "test-placeholder";
+  const cadastral = { ...address, street: "Rua Fictícia de Revisão", number: "9000" };
+  const reference = { ...found, street: cadastral.street, housenumber: undefined, result_type: "street",
+    bbox: { lat1: -23.551, lon1: -46.635, lat2: -23.549, lon2: -46.633 },
+    rank: { confidence: 0.95, confidence_street_level: 1, match_type: "match_by_street" } };
+  try {
+    const [initial] = await geocodeAddress(cadastral, { fetchImpl: async () => response({ results: [reference] }) });
+    assert.equal(initial.kind, "approximate");
+    const selection = { latitude: reference.lat + 0.0001, longitude: reference.lon };
+    const reverse = { ...reference, lat: selection.latitude, lon: selection.longitude, state_code: undefined,
+      state: "Sao Paulo", result_type: "building" };
+    for (const [number, match] of [["09000", "matching"], [undefined, "unknown"]]) {
+      const result = await verifyAdjustedLocation(cadastral, initial, selection, { fetchImpl: async () =>
+        response({ results: [{ ...reverse, housenumber: number }] }) });
+      assert.equal(result.numberMatch, match);
+      assert.equal(result.reverseEvidence.state, "SP");
+      assert.equal(result.validationVersion, 2);
+    }
+    for (const change of [{ housenumber: "10" }, { street: "Rua Fictícia de Revisão Nova" },
+      { suburb: "Outro bairro" }, { state_code: "BA", state: "São Paulo" }, { city: "Santos" }]) {
+      await assert.rejects(verifyAdjustedLocation(cadastral, initial, selection, { fetchImpl: async () =>
+        response({ results: [{ ...reverse, ...change }] }) }), { statusCode: 422 });
+    }
+    await assert.rejects(verifyAdjustedLocation(cadastral, initial, { ...selection, longitude: reference.lon + 0.03 },
+      { fetchImpl: async () => { assert.fail("deslocamento excessivo deve falhar antes da reversa"); } }), { statusCode: 422 });
+    for (const change of [{ bbox: undefined }, { bbox: { lat1: -24, lon1: -47, lat2: -23, lon2: -46 } },
+      { result_type: "city" }, { rank: { confidence: 0.7, match_type: "match_by_street" } }]) {
+      assert.equal(assessGeocoding(cadastral, { ...reference, ...change }).kind, "incompatible");
+    }
+    const narrow = { ...initial, adjustmentReference: { ...initial.adjustmentReference,
+      bounds: { lat1: reference.lat - 0.00001, lat2: reference.lat + 0.00001,
+        lon1: reference.lon - 0.00001, lon2: reference.lon + 0.00001 } } };
+    await assert.rejects(verifyAdjustedLocation(cadastral, narrow, { ...selection, latitude: reference.lat + 0.0006 }), { statusCode: 422 });
+  } finally {
+    if (prior === undefined) delete process.env.GEOAPIFY_API_KEY; else process.env.GEOAPIFY_API_KEY = prior;
+  }
 });

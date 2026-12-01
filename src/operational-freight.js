@@ -1,49 +1,103 @@
 import { randomUUID } from "node:crypto";
 import { db, transaction } from "./database.js";
-import { normalizeAddress } from "./address.js";
+import { normalizeAddress, sameStoredAddress } from "./address.js";
 import { calculateFreightFromRoute } from "./freight.js";
 import { calculateDraftTotals, loadStoredItems } from "./orders.js";
-import { geocodeAddress, limitExternalUse, motorcycleRoute } from "./freight-providers.js";
+import { geocodeAddress, limitExternalUse, motorcycleRoute, verifyAdjustedLocation, isUsableFreightLocation } from "./freight-providers.js";
 
 const error = (message, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 const configQuery = `SELECT under_1kg_cents AS under1KgCents, from_1_to_3kg_cents AS from1To3KgCents,
   from_3_to_8kg_cents AS from3To8KgCents, from_8_to_12kg_cents AS from8To12KgCents,
   per_km_cents AS perKmCents, per_minute_cents AS perMinuteCents FROM freight_configs WHERE company_id = ?`;
 
-export function candidate(token, address) {
+function candidate(token, address, binding) {
   if (typeof token !== "string" || !/^[0-9a-f-]{36}$/.test(token)) throw error("Opção de localização inválida.", 400);
   const row = db.prepare("SELECT address_json AS addressJson, location_json AS locationJson FROM freight_location_candidates WHERE token = ? AND expires_at > CURRENT_TIMESTAMP")
     .get(token);
-  if (!row || row.addressJson !== JSON.stringify(normalizeAddress(address))) throw error("Localização expirada ou incompatível com o endereço.");
-  const location = JSON.parse(row.locationJson);
-  if (!location.eligible) throw error("A localização não é suficientemente precisa.");
+  const stored = row && JSON.parse(row.locationJson);
+  if (!binding || !stored || stored.binding !== binding || !sameStoredAddress(row.addressJson, JSON.stringify(address))) {
+    throw error("Localização expirada ou incompatível com o endereço ou com esta consulta.");
+  }
+  return stored.location;
+}
+
+function confirmedCandidate(token, address, binding) {
+  const location = candidate(token, address, binding);
+  if (!location.eligible || !isUsableFreightLocation(location)) throw error("A localização exige ajuste e confirmação no mapa.");
   return location;
 }
 
-export async function offerLocations(rawAddress, { scope, identity, fetchImpl, authorize } = {}) {
+function storeCandidate(address, location, binding) {
+  const token = randomUUID();
+  db.prepare(`INSERT INTO freight_location_candidates
+    (token, address_json, location_json, expires_at) VALUES (?, ?, ?, datetime('now', '+10 minutes'))`)
+    .run(token, JSON.stringify(address), JSON.stringify({ binding, location }));
+  return token;
+}
+
+export async function offerLocations(rawAddress, { scope, identity, binding, fetchImpl, authorize, selection } = {}) {
   limitExternalUse(scope, identity);
-  const address = normalizeAddress(rawAddress);
+  if (!binding) throw error("Contexto de localização indisponível.", 400);
+  let address;
+  try { address = normalizeAddress(rawAddress); }
+  catch (cause) {
+    if (scope !== "company") throw cause;
+    throw error("Cadastre e salve o endereço completo da empresa antes de localizar no mapa.", 400);
+  }
+  if (selection !== undefined) {
+    if (selection?.confirmed !== true) throw error("Confirme explicitamente o ponto selecionado.", 400);
+    const initial = candidate(selection.token, address, binding);
+    if (initial.kind !== "approximate" || initial.eligible) throw error("Esta opção não permite ajuste manual.", 400);
+    const location = await verifyAdjustedLocation(address, initial, selection, { fetchImpl });
+    return transaction(() => {
+      authorize?.();
+      candidate(selection.token, address, binding);
+      return { token: storeCandidate(address, location, binding) };
+    });
+  }
   const results = await geocodeAddress(address, { fetchImpl });
   return transaction(() => {
     authorize?.();
     db.prepare("DELETE FROM freight_location_candidates WHERE expires_at <= CURRENT_TIMESTAMP").run();
-    return results.map((location) => {
-      const token = location.eligible ? randomUUID() : null;
-      if (token) db.prepare(`INSERT INTO freight_location_candidates
-        (token, address_json, location_json, expires_at) VALUES (?, ?, ?, datetime('now', '+10 minutes'))`)
-        .run(token, JSON.stringify(address), JSON.stringify(location));
-      return { ...location, token };
-    });
+    return { locations: results.map((location) => ({
+      ...location,
+      token: location.eligible || location.kind === "approximate" ? storeCandidate(address, location, binding) : null,
+    })) };
+  });
+}
+
+const companyLocations = `SELECT c.id, c.name, c.address_json AS addressJson,
+  l.address_json AS confirmedAddressJson, l.location_json AS locationJson
+  FROM companies c LEFT JOIN company_freight_locations l ON l.company_id = c.id`;
+
+const hasConfirmedLocation = (row) => Boolean(row?.locationJson
+  && sameStoredAddress(row.addressJson, row.confirmedAddressJson)
+  && isUsableFreightLocation(JSON.parse(row.locationJson)));
+
+export function companiesWithFreightOrigin() {
+  return db.prepare(`${companyLocations} WHERE c.status = 'active' AND l.company_id IS NOT NULL ORDER BY c.name`)
+    .all().filter(hasConfirmedLocation).map(({ id, name }) => ({ id, name }));
+}
+
+export function saveCompanyAddress(companyId, rawAddress, authorize) {
+  const address = normalizeAddress(rawAddress);
+  return transaction(() => {
+    authorize();
+    const before = db.prepare("SELECT address_json AS addressJson FROM companies WHERE id = ? AND status = 'active'").get(companyId);
+    if (!before) throw error("Empresa indisponível.", 404);
+    const addressJson = JSON.stringify(address);
+    db.prepare("UPDATE companies SET address_json = ? WHERE id = ?").run(addressJson, companyId);
+    if (!sameStoredAddress(before.addressJson, addressJson)) {
+      db.prepare("DELETE FROM company_freight_locations WHERE company_id = ?").run(companyId);
+    }
+    return confirmedCompanyLocation(companyId);
   });
 }
 
 function companyOrigin(companyId) {
-  const company = db.prepare(`SELECT c.id, c.name, c.address_json AS addressJson,
-    l.address_json AS confirmedAddressJson, l.location_json AS locationJson
-    FROM companies c LEFT JOIN company_freight_locations l ON l.company_id = c.id
-    WHERE c.id = ? AND c.status = 'active'`).get(companyId);
+  const company = db.prepare(`${companyLocations} WHERE c.id = ? AND c.status = 'active'`).get(companyId);
   if (!company) throw error("Empresa indisponível.", 404);
-  if (!company.locationJson || company.addressJson !== company.confirmedAddressJson) {
+  if (!hasConfirmedLocation(company)) {
     throw error("A empresa precisa confirmar a localização do estabelecimento.");
   }
   return { company: { id: company.id, name: company.name },
@@ -51,21 +105,19 @@ function companyOrigin(companyId) {
 }
 
 export function confirmedCompanyLocation(companyId) {
-  const row = db.prepare(`SELECT c.address_json AS addressJson, l.address_json AS confirmedAddressJson,
-    l.location_json AS locationJson FROM companies c LEFT JOIN company_freight_locations l ON l.company_id = c.id
-    WHERE c.id = ?`).get(companyId);
-  return { address: row ? JSON.parse(row.addressJson) : null,
-    confirmed: Boolean(row?.locationJson && row.addressJson === row.confirmedAddressJson),
-    location: row?.locationJson && row.addressJson === row.confirmedAddressJson ? JSON.parse(row.locationJson) : null };
+  const row = db.prepare(`${companyLocations} WHERE c.id = ?`).get(companyId);
+  const confirmed = hasConfirmedLocation(row);
+  return { address: row ? JSON.parse(row.addressJson) : null, confirmed,
+    location: confirmed ? JSON.parse(row.locationJson) : null };
 }
 
-export function confirmCompanyLocation(companyId, actorId, token, authorize) {
+export function confirmCompanyLocation(companyId, actorId, token, binding, authorize) {
   return transaction(() => {
     authorize?.();
     const row = db.prepare("SELECT address_json AS addressJson FROM companies WHERE id = ? AND status = 'active'").get(companyId);
     if (!row) throw error("Empresa indisponível.", 404);
     const address = normalizeAddress(JSON.parse(row.addressJson));
-    const location = candidate(token, address);
+    const location = confirmedCandidate(token, address, binding);
     db.prepare(`INSERT INTO company_freight_locations (company_id, address_json, location_json, confirmed_by)
       VALUES (?, ?, ?, ?) ON CONFLICT(company_id) DO UPDATE SET address_json = excluded.address_json,
         location_json = excluded.location_json, confirmed_by = excluded.confirmed_by,
@@ -83,12 +135,12 @@ function routeQuote({ origin, destination, weightKg, tariffs, route, version = n
     freightTotalCents: calculation.totalCents };
 }
 
-export async function simulateFreight({ companyId, address, token, weightKg }, { identity, fetchImpl } = {}) {
+export async function simulateFreight({ companyId, address, token, weightKg }, { identity, binding, fetchImpl } = {}) {
   limitExternalUse("public", identity);
   if (!Number.isSafeInteger(companyId) || companyId <= 0) throw error("Empresa inválida.", 400);
   if (typeof weightKg !== "number") throw error("Peso inválido.", 400);
   const destinationAddress = normalizeAddress(address);
-  const destination = { address: destinationAddress, location: candidate(token, destinationAddress) };
+  const destination = { address: destinationAddress, location: confirmedCandidate(token, destinationAddress, binding) };
   const { company, origin } = companyOrigin(companyId);
   const tariffs = db.prepare(configQuery).get(companyId);
   if (!tariffs) throw error("Tarifa indisponível.");
@@ -116,12 +168,12 @@ function draft(clientId, orderId) {
   return { ...order, weightKg, address: normalizeAddress(JSON.parse(order.destinationJson)) };
 }
 
-export async function quoteDraft(clientId, orderId, token, { authorize, fetchImpl } = {}) {
+export async function quoteDraft(clientId, orderId, token, { authorize, binding, fetchImpl } = {}) {
   limitExternalUse("client", clientId);
   const before = transaction(() => {
     authorize?.();
     const order = draft(clientId, orderId);
-    const destination = { address: order.address, location: candidate(token, order.address) };
+    const destination = { address: order.address, location: confirmedCandidate(token, order.address, binding) };
     const { origin } = companyOrigin(order.companyId);
     const tariffs = db.prepare(configQuery).get(order.companyId);
     if (!tariffs) throw error("Tarifa indisponível.");

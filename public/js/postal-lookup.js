@@ -11,6 +11,7 @@ export function bindPostalLookup(form, { api, fields = (name) => form.elements[n
   status.setAttribute("role", "status");
   postal.after(button, status);
   let revision = 0;
+  const labels = { street: "logradouro", neighborhood: "bairro", city: "município", state: "UF" };
   const digits = () => postal.value.replace(/\D/g, "");
   postal.addEventListener("input", () => { revision++; status.textContent = ""; });
   button.addEventListener("click", async () => {
@@ -25,13 +26,14 @@ export function bindPostalLookup(form, { api, fields = (name) => form.elements[n
       const conflicts = [];
       for (const name of ["street", "neighborhood", "city", "state"]) {
         const input = fields(name);
+        if (input?.readOnly) continue;
         const incoming = address[name];
         if (!input || !incoming) continue;
         if (!input.value.trim()) {
           input.value = incoming;
           input.dispatchEvent?.(new Event("input", { bubbles: true }));
         }
-        else if (input.value.trim().toLocaleLowerCase("pt-BR") !== incoming.toLocaleLowerCase("pt-BR")) conflicts.push(name);
+        else if (input.value.trim().toLocaleLowerCase("pt-BR") !== incoming.toLocaleLowerCase("pt-BR")) conflicts.push(labels[name]);
       }
       status.textContent = conflicts.length
         ? `Dados existentes preservados. Confira divergências em: ${conflicts.join(", ")}.`

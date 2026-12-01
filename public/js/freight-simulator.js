@@ -5,6 +5,8 @@ const form = document.querySelector("[data-freight-simulator-form]");
 if (form) {
   const result = document.querySelector("[data-sim-result]");
   const companySelect = form.elements.companyId;
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
   let revision = 0;
   const api = async (path, options = {}) => {
     const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
@@ -56,6 +58,12 @@ if (form) {
     }
     if (!available) result.textContent = "Simulador temporariamente indisponível: serviço de rotas não configurado.";
     else if (!companies.length) result.textContent = "Nenhuma empresa possui origem confirmada para simulação.";
-    form.querySelector('button[type="submit"]').disabled = !available || !companies.length;
+    submit.disabled = !available || !companies.length;
+    companySelect.disabled = !companies.length;
+    if (!companies.length) {
+      const option = document.createElement("option");
+      option.textContent = "Nenhuma empresa disponível";
+      companySelect.append(option);
+    }
   }).catch((error) => { result.textContent = error.message; });
 }

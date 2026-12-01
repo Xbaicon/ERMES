@@ -52,9 +52,20 @@
         <div class="dashboard-card" data-company-freight-location>
           <h3>Localização do estabelecimento</h3>
           <p class="form-copy" data-company-location-status>Verificando localização confirmada…</p>
-          <button class="button button-outline" type="button" data-company-location-search>Conferir localização no mapa</button>
+          <form class="form-grid" data-company-freight-address>
+            <label>CEP<input name="postalCode" autocomplete="postal-code" inputmode="numeric" required></label>
+            <label>Logradouro<input name="street" autocomplete="address-line1" required></label>
+            <label>Número<input name="number" required></label>
+            <label>Complemento<input name="complement" autocomplete="address-line2"></label>
+            <label>Bairro<input name="neighborhood" required></label>
+            <label>Município<input name="city" autocomplete="address-level2" required></label>
+            <label>UF<input name="state" autocomplete="address-level1" minlength="2" maxlength="2" required></label>
+            <button class="button button-dark" type="submit" disabled>Salvar endereço</button>
+            <p class="form-copy" data-company-address-message role="status"></p>
+          </form>
+          <button class="button button-outline" type="button" data-company-location-search disabled>Conferir localização no mapa</button>
           <div data-company-location-choices></div>
-          <p class="form-copy">Geocodificação: Geoapify. Mapa: © OpenStreetMap contributors.</p>
+          <p class="form-copy">Geocodificação: Geoapify.</p>
         </div>
       </section>
 

@@ -5,7 +5,8 @@ import { officialOrderStatus, terminalDeliveryEvent } from "./official-statuses.
 import { db, recordCompanyAuditInTransaction, transaction } from "./database.js";
 import { MAX_ORDER_WEIGHT_KG, calculateFreightFromRoute } from "./freight.js";
 import { createDeliveryForEligibleOrderInTransaction } from "./delivery-creation.js";
-import { normalizeAddress } from "./address.js";
+import { isUsableFreightLocation } from "./freight-providers.js";
+import { normalizeAddress, sameStoredAddress } from "./address.js";
 import { orderRefundSummary, recordPaymentInTransaction } from "./finance.js";
 import { isSystemAddressBlocked } from "./system-address-evidence.js";
 
@@ -465,7 +466,9 @@ function requireCurrentFreightQuote(order, totals, { live = true } = {}) {
     const config = db.prepare(`SELECT under_1kg_cents AS under1KgCents, from_1_to_3kg_cents AS from1To3KgCents,
       from_3_to_8kg_cents AS from3To8KgCents, from_8_to_12kg_cents AS from8To12KgCents,
       per_km_cents AS perKmCents, per_minute_cents AS perMinuteCents FROM freight_configs WHERE company_id = ?`).get(order.companyId);
-    if (!origin || origin.addressJson !== company.addressJson
+    if (!origin || !isUsableFreightLocation(route.destination?.location)
+      || !isUsableFreightLocation(JSON.parse(origin.locationJson))
+      || !sameStoredAddress(origin.addressJson, company.addressJson)
       || !isDeepStrictEqual(route.origin, { address: JSON.parse(origin.addressJson), location: JSON.parse(origin.locationJson) })
       || !isDeepStrictEqual(route.tariffs, { ...config })) {
       throw orderError("Origem ou tarifas alteradas. Recalcule o frete e confirme o novo valor.", 409);

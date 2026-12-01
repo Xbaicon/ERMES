@@ -48,3 +48,14 @@ export function normalizeAddress(body) {
   normalized.complement = hasComplement ? body.complement.trim() : "";
   return normalized;
 }
+
+// Stored addresses can predate the canonical field order and optional complement.
+export function sameStoredAddress(left, right) {
+  try {
+    const canonical = (json) => JSON.stringify(Object.values(normalizeAddress(JSON.parse(json)))
+      .map((value) => value.normalize("NFC").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ")));
+    return canonical(left) === canonical(right);
+  } catch {
+    return false;
+  }
+}
