@@ -180,9 +180,20 @@ function adjustmentHistory(database, orderId) {
 function matchesAdjustmentSnapshot(database, delivery, grossProducts) {
   if (grossProducts === undefined) return false;
   const adjustmentRefunds = database.prepare(`SELECT amount_cents AS amount FROM financial_entries
-    WHERE order_id = ? AND entry_type = 'refund' AND reason = 'order_adjustment'`).all(delivery.orderId);
+    WHERE order_id = ? AND entry_type = 'refund' AND reason = 'order_adjustment'
+      AND component = 'products'`).all(delivery.orderId);
   return grossProducts - sumFinancialAmounts(adjustmentRefunds.map(({ amount }) => amount))
     === delivery.itemsTotalCents;
+}
+
+function effectiveFreight(database, orderId, grossFreight) {
+  if (grossFreight === undefined) return undefined;
+  const refunds = database.prepare(`SELECT amount_cents AS amount FROM financial_entries
+    WHERE order_id = ? AND entry_type = 'refund' AND reason = 'order_adjustment'
+      AND component = 'freight'`).all(orderId);
+  const amount = grossFreight - sumFinancialAmounts(refunds.map(({ amount }) => amount));
+  if (amount < 0) throw financialError("Reembolso de ajuste superior ao frete pago.");
+  return amount;
 }
 
 function paidComponents(database, orderId, clientId) {
@@ -223,30 +234,36 @@ function paidComponents(database, orderId, clientId) {
   }
   const payments = new Map(original);
   let subtotal = original.get("products");
+  let freight = original.get("freight") ?? null;
   let priorVersion = null;
   for (const adjustment of adjustments) {
     if (adjustment.original_subtotal !== subtotal || adjustment.base_version >= order.version
-      || adjustment.delivery_id !== order.deliveryId || adjustment.original_freight !== order.freight
-      || adjustment.proposed_freight !== order.freight
+      || adjustment.delivery_id !== order.deliveryId || adjustment.original_freight !== freight
       || (priorVersion !== null && adjustment.base_version !== priorVersion + 1)) {
       throw financialError("A sequência comercial dos ajustes exige reconciliação.");
     }
-    const delta = adjustment.proposed_subtotal - adjustment.original_subtotal;
-    if (delta !== 0) {
-      const type = delta > 0 ? "payment" : "refund";
-      const key = `order-adjustment:${adjustment.id}:${type}-products`;
-      if (additional.get(key) !== Math.abs(delta)) throw financialError("Ajuste sem lançamento compatível.");
-      additional.delete(key);
-      if (delta > 0) {
-        const gross = payments.get("products") + delta;
-        if (!Number.isSafeInteger(gross)) throw financialError("O total pago excede o limite inteiro seguro.");
-        payments.set("products", gross);
+    for (const [component, delta] of [
+      ["products", adjustment.proposed_subtotal - adjustment.original_subtotal],
+      ["freight", (adjustment.proposed_freight ?? 0) - (adjustment.original_freight ?? 0)],
+    ]) {
+      if (delta !== 0) {
+        const type = delta > 0 ? "payment" : "refund";
+        const key = `order-adjustment:${adjustment.id}:${type}-${component}`;
+        if (additional.get(key) !== Math.abs(delta)) throw financialError("Ajuste sem lançamento compatível.");
+        additional.delete(key);
+        if (delta > 0) {
+          const gross = (payments.get(component) ?? 0) + delta;
+          if (!Number.isSafeInteger(gross)) throw financialError("O total pago excede o limite inteiro seguro.");
+          payments.set(component, gross);
+        }
       }
     }
     subtotal = adjustment.proposed_subtotal;
+    freight = adjustment.proposed_freight;
     priorVersion = adjustment.base_version;
   }
-  if (additional.size || (adjustments.length && (subtotal !== order.subtotal || priorVersion + 1 !== order.version))) {
+  if (additional.size || (adjustments.length && (subtotal !== order.subtotal
+    || freight !== order.freight || priorVersion + 1 !== order.version))) {
     throw financialError("O ledger de ajustes diverge da composição vigente.");
   }
   return payments;
@@ -265,7 +282,7 @@ export function adjustmentAvailableBalance(database, delivery, { additionalPayme
       || !matchesAdjustmentSnapshot(database, delivery, payments.get("products"))) {
       throw financialError("Pagamento dos produtos diverge da composição comercial.");
     }
-    assertFreightPaymentMatchesSnapshot(delivery, payments.get("freight"));
+    assertFreightPaymentMatchesSnapshot(database, delivery, payments.get("freight"));
     if (delivery.freightTotalCents !== null && !payments.has("freight")) {
       throw financialError("Não há evidência de pagamento do frete conhecido.");
     }
@@ -285,10 +302,11 @@ export function adjustmentAvailableBalance(database, delivery, { additionalPayme
   }));
 }
 
-function assertFreightPaymentMatchesSnapshot(delivery, freightPayment) {
+function assertFreightPaymentMatchesSnapshot(database, delivery, freightPayment) {
   if (freightPayment === undefined) return;
   if (delivery.freightTotalCents === null
-    || requireCents(delivery.freightTotalCents, "O frete preservado") !== freightPayment) {
+    || requireCents(delivery.freightTotalCents, "O frete preservado")
+      !== effectiveFreight(database, delivery.orderId, freightPayment)) {
     throw financialError(`O pagamento de frete do Pedido ${delivery.orderId} diverge do snapshot preservado.`);
   }
 }
@@ -340,16 +358,16 @@ export function recordNormalCompletionInTransaction(database, delivery, occurred
   }
   const paidFreight = payments.get(FINANCIAL_COMPONENTS.FREIGHT);
   if (delivery.freightTotalCents === null) {
-    assertFreightPaymentMatchesSnapshot(delivery, paidFreight);
+    assertFreightPaymentMatchesSnapshot(database, delivery, paidFreight);
     return;
   }
   requireCents(delivery.freightTotalCents, "O frete preservado");
   if (paidFreight === undefined) {
     throw financialError(`O Pedido ${delivery.orderId} possui frete conhecido sem evidência do pagamento.`);
   }
-  assertFreightPaymentMatchesSnapshot(delivery, paidFreight);
+  assertFreightPaymentMatchesSnapshot(database, delivery, paidFreight);
   if (!delivery.courierId) throw financialError("A Entrega concluída não possui motoboy para distribuição financeira.");
-  const split = splitNormalFreight(paidFreight);
+  const split = splitNormalFreight(effectiveFreight(database, delivery.orderId, paidFreight));
   const base = entryBase(delivery, "delivery_completed", occurredAt);
   for (const [partyType, partyId, amountCents] of [
     [FINANCIAL_PARTIES.COURIER, delivery.courierId, split.courierCents],
@@ -613,7 +631,7 @@ function readExternalObstructionRefundPlan(database, deliveryId) {
     || delivery.paymentPaidAt > delivery.cancelledAt
     || !matchesAdjustmentSnapshot(database, delivery, payments.get("products"))
     || (delivery.freightTotalCents === null
-      ? payments.has("freight") : payments.get("freight") !== delivery.freightTotalCents)) {
+      ? payments.has("freight") : effectiveFreight(database, delivery.orderId, payments.get("freight")) !== delivery.freightTotalCents)) {
     throw financialError("Pagamentos ausentes ou divergentes dos snapshots do Pedido.");
   }
   const base = entryBase(delivery, "client_cancelled_after_external_obstruction", delivery.cancelledAt);
@@ -706,7 +724,7 @@ function readClientCancellationBeforePickupRefundPlan(database, deliveryId) {
       || subtotal !== BigInt(delivery.itemsTotalCents)
       || !matchesAdjustmentSnapshot(database, delivery, payments.get("products"))
       || (delivery.freightTotalCents === null
-        ? payments.has("freight") : payments.get("freight") !== delivery.freightTotalCents)) {
+        ? payments.has("freight") : effectiveFreight(database, delivery.orderId, payments.get("freight")) !== delivery.freightTotalCents)) {
       throw financialError("Pagamentos ausentes ou divergentes dos snapshots do Pedido.");
     }
   } else {
@@ -763,8 +781,8 @@ export function recordClientCancellationAfterPickupInTransaction(database, deliv
 
   const paidFreight = payments.get(FINANCIAL_COMPONENTS.FREIGHT);
   if (paidFreight !== undefined) {
-    assertFreightPaymentMatchesSnapshot(delivery, paidFreight);
-    const split = splitHalfFreight(paidFreight);
+    assertFreightPaymentMatchesSnapshot(database, delivery, paidFreight);
+    const split = splitHalfFreight(effectiveFreight(database, delivery.orderId, paidFreight));
     insertRefund(database, delivery, base, FINANCIAL_COMPONENTS.FREIGHT, split.clientRefundCents,
       `delivery:${delivery.id}:client-cancelled:refund-freight`);
     insertFinancialEntryInTransaction(database, {
@@ -865,7 +883,7 @@ export function recordRecipientTerminalFailureInTransaction(database, delivery, 
   }
   const paidFreight = payments.get(FINANCIAL_COMPONENTS.FREIGHT);
   if ((delivery.freightTotalCents === null) !== (paidFreight === undefined)
-    || (paidFreight !== undefined && paidFreight !== delivery.freightTotalCents)) {
+    || (paidFreight !== undefined && effectiveFreight(database, delivery.orderId, paidFreight) !== delivery.freightTotalCents)) {
     throw financialError(`O pagamento de frete do Pedido ${delivery.orderId} exige reconciliação.`);
   }
   const freightRefunds = database.prepare(`SELECT amount_cents AS amountCents
@@ -880,7 +898,7 @@ export function recordRecipientTerminalFailureInTransaction(database, delivery, 
   } catch {
     throw financialError(`O reembolso de frete do Pedido ${delivery.orderId} exige reconciliação.`);
   }
-  if (refundedFreightCents !== 0) {
+  if (refundedFreightCents !== (paidFreight === undefined ? 0 : paidFreight - delivery.freightTotalCents)) {
     throw financialError(`O Pedido ${delivery.orderId} possui reembolso de frete incompatível.`);
   }
 
@@ -902,7 +920,7 @@ export function recordRecipientTerminalFailureInTransaction(database, delivery, 
     throw financialError(`A chave financeira ${refundKey} existe sem saldo correspondente.`);
   }
   if (paidFreight === undefined) return;
-  const split = splitNormalFreight(paidFreight);
+  const split = splitNormalFreight(effectiveFreight(database, delivery.orderId, paidFreight));
   for (const [partyType, partyId, amountCents] of [
     [FINANCIAL_PARTIES.COURIER, courierId, split.courierCents],
     [FINANCIAL_PARTIES.COMPANY, delivery.companyId, split.companyCents],
@@ -967,7 +985,7 @@ export function recordPersistentSystemAddressFailureInTransaction(database, deli
   const payments = paidComponents(database, delivery.orderId, delivery.clientId);
   if (!matchesAdjustmentSnapshot(database, delivery, payments.get("products"))
     || (delivery.freightTotalCents === null
-      ? payments.has("freight") : payments.get("freight") !== delivery.freightTotalCents)) {
+      ? payments.has("freight") : effectiveFreight(database, delivery.orderId, payments.get("freight")) !== delivery.freightTotalCents)) {
     throw financialError("Os pagamentos divergem dos snapshots do Pedido.");
   }
   const base = entryBase(delivery, "system_address_persistent", evidence.resolution.resolved_at);
@@ -1079,7 +1097,7 @@ function confirmationFailureRefundPlan(database, delivery, responsibility) {
   }
   if (!matchesAdjustmentSnapshot(database, delivery, payments.get("products"))
     || (delivery.freightTotalCents === null
-      ? payments.has("freight") : payments.get("freight") !== delivery.freightTotalCents)) {
+      ? payments.has("freight") : effectiveFreight(database, delivery.orderId, payments.get("freight")) !== delivery.freightTotalCents)) {
     throw financialError("Pagamentos ausentes ou divergentes dos snapshots do Pedido.");
   }
   const base = entryBase(delivery, "confirmation_failed", delivery.classifiedAt);
@@ -1209,7 +1227,7 @@ function pendingFinancialEffects(database, delivery, entries) {
     const paidFreightCents = payments.get(FINANCIAL_COMPONENTS.FREIGHT);
     if (!matchesAdjustmentSnapshot(database, delivery, paidProductsCents)
       || (delivery.freightTotalCents === null
-        ? paidFreightCents !== undefined : paidFreightCents !== delivery.freightTotalCents)) {
+        ? paidFreightCents !== undefined : effectiveFreight(database, delivery.orderId, paidFreightCents) !== delivery.freightTotalCents)) {
       throw financialError("Os pagamentos do erro persistente do ERMES exigem reconciliação.");
     }
     for (const [component, paid] of [
@@ -1245,7 +1263,7 @@ function pendingFinancialEffects(database, delivery, entries) {
       throw financialError(`Os produtos do Pedido ${delivery.orderId} exigem reconciliação.`);
     }
     if ((delivery.freightTotalCents === null) !== (paidFreightCents === undefined)
-      || (paidFreightCents !== undefined && paidFreightCents !== delivery.freightTotalCents)) {
+      || (paidFreightCents !== undefined && effectiveFreight(database, delivery.orderId, paidFreightCents) !== delivery.freightTotalCents)) {
       throw financialError(`O frete do Pedido ${delivery.orderId} exige reconciliação.`);
     }
     if (paidFreightCents === undefined) {
@@ -1260,7 +1278,7 @@ function pendingFinancialEffects(database, delivery, entries) {
         WHERE delivery_id = ? AND status = 'closed_unsuccessfully' AND end_nature = 'terminal'
           AND end_reason = ? ORDER BY attempt_number DESC LIMIT 1`)
         .get(delivery.id, delivery.returnReason);
-      const split = splitNormalFreight(paidFreightCents);
+      const split = splitNormalFreight(effectiveFreight(database, delivery.orderId, paidFreightCents));
       if (!attempt || distribution.length !== 3
         || distribution[0].partyType !== "courier"
         || distribution[0].partyUserId !== attempt.courierId

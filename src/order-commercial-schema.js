@@ -67,9 +67,15 @@ export function evolveOrderCommercialSchema(db) {
 }
 
 export function commercialEvidence(db, orderId) {
-  const submission = db.prepare(`SELECT s.version, s.submitted_at AS submittedAt
+  const submission = db.prepare(`SELECT s.version,
+    CASE WHEN o.freight_quote_required = 1 THEN
+      (SELECT a.accepted_at FROM order_freight_acceptances a WHERE a.order_id = o.id
+        AND a.quote_generation = o.freight_quote_generation AND a.version = o.version)
+      ELSE s.submitted_at END AS submittedAt
     FROM order_submissions s JOIN orders o ON o.id = s.order_id AND o.version = s.version
-    WHERE s.order_id = ?`).get(orderId);
+    WHERE s.order_id = ? AND (o.freight_quote_required = 0 OR EXISTS
+      (SELECT 1 FROM order_freight_acceptances a WHERE a.order_id = o.id
+        AND a.quote_generation = o.freight_quote_generation AND a.version = o.version))`).get(orderId);
   const rejection = db.prepare(`SELECT reason, actor_user_id AS actorUserId,
     company_id AS companyId, rejected_at AS rejectedAt, version
     FROM order_rejections WHERE order_id = ?`).get(orderId);

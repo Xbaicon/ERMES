@@ -875,6 +875,10 @@ estruturado em `systemAddressResolutions`.
 
 ## Observação sobre frete
 
+> Registro histórico: o texto desta seção descreve a fase anterior à decisão
+> posterior `feat/frete-operacional`, que autorizou explicitamente ViaCEP e
+> Geoapify. O contrato operacional atual é descrito ao final deste documento.
+
 Total arredondado acima do intervalo de centavos inteiros seguros é rejeitado
 antes da conversão para `Number`; a cotação retorna `400`, sem persistência ou
 lançamento financeiro. O texto `note` informa que a fonte operacional de
@@ -1258,3 +1262,57 @@ legado não pode ser reconstruído retroativamente; o snapshot antigo não é
 preenchido com o nome atual. Ajustes aplicados usam o nome preservado na
 proposta. `freightTotalCents: null`
 significa frete sem valor preservado. O motoboy não recebe `commercial`.
+
+## Frete operacional — decisão posterior às Baselines 0.1–0.3
+
+A cotação comercial usa ViaCEP apenas para preenchimento, Geoapify para geocodificação
+estruturada e rota `motorcycle`, e `src/freight.js` para o preço autoritativo em
+centavos. O endpoint técnico legado `POST /api/freight/quote` continua exercitando
+a fórmula com distância e tempo informados por empresa; **não** grava uma cotação
+de Pedido e não é fonte operacional para venda.
+
+| Rota | Acesso | Contrato |
+|---|---|---|
+| `GET /api/addresses/postal/:cep` | público | CEP com 8 dígitos; retorna `{address:{postalCode,street,neighborhood,city,state}}`. Campos ausentes ficam vazios; número/complemento não são inferidos. |
+| `GET /api/public/freight/companies` | público | Retorna `{available,companies:[{id,name}]}`; somente empresas ativas com origem confirmada. |
+| `POST /api/public/freight/locations` | público | `{address}` normalizado; retorna `{locations}` com endereço interpretado, coordenadas, divergências, `eligible` e token temporário apenas para opções elegíveis. |
+| `POST /api/public/freight/estimate` | público | `{companyId,address,token,weightKg}`; retorna `{company,estimate,note}`. Não cria Pedido, Entrega ou lançamento. |
+| `GET /api/company/freight-location` | RESPONSAVEL | Retorna endereço cadastral, estado de confirmação e localização confirmada da própria empresa. |
+| `POST /api/company/freight-location/candidates` | RESPONSAVEL | Corpo `{}`; geocodifica o endereço cadastrado da própria empresa. |
+| `POST /api/company/freight-location` | RESPONSAVEL | `{token}`; confirma localização elegível vinculada ao endereço cadastrado. |
+| `POST /api/client/orders/:id/freight-locations` | cliente proprietário | Corpo `{}`; localiza somente o destino preservado do próprio `draft`. |
+| `POST /api/client/orders/:id/freight-quote` | cliente proprietário | `{token}`; obtém rota e grava cotação no `draft` somente se versão, composição, destino, origem e tarifas permanecerem iguais após a chamada externa. |
+
+A estimativa pública contém apenas `company:{id,name}`, `note` e `estimate:{weightKg,distanceMeters,durationSeconds,freightTotalCents}`.
+
+As cotações autenticadas (`quote`) informam provedor, modalidade, origem e destino confirmados,
+versão (no Pedido), distância em metros, duração em segundos, peso, tarifas,
+componentes do cálculo, total em centavos e horário. No Pedido persistem em
+`route_snapshot_json` e `freight_total_cents`. O frontend nunca envia preço,
+distância ou coordenadas para cotar. Tokens de candidato expiram em dez minutos,
+são opacos e vinculados ao endereço. Endereços divergentes e resultados de bairro,
+município ou centroide não recebem token elegível; o usuário pode corrigir o
+endereço. O mapa exige confirmação visual antes de usar uma opção elegível.
+
+Novo `draft` pode existir sem rota, mas `submit` e confirmação comercial exigem
+cotação íntegra. A submissão registra ciência da geração de cotação corrente em
+`order_freight_acceptances`, além da evidência comercial existente. Se origem ou
+tarifa mudar, a confirmação exige recálculo e nova submissão do cliente, mesmo
+quando a versão dos itens não muda. Alterar itens invalida cotação e incrementa
+versão. Pedidos legados conservam `freight_total_cents = NULL` e não recebem
+preço retroativo. Após confirmação, preço, rota e tarifas aceitos não mudam por
+alterações cadastrais; pagamento e distribuição usam os snapshots e o ledger.
+
+Ajuste excepcional com rota operacional preservada recalcula o frete pelo peso
+proposto usando distância, tempo e tarifas aceitos. O histórico do ajuste registra
+valores originais e propostos; `order_adjustment` lança diferenças por componente,
+com chaves distintas `payment/refund-products` e `payment/refund-freight`. Aumento
+em qualquer componente exige quitação simulada antes da aplicação. Um refund do
+outro componente pode coexistir com essa quitação. Ajustes legados com frete
+conhecido, mas sem parâmetros autoritativos, continuam exigindo reconciliação
+quando o peso muda.
+
+Erro de validação: `400`; falta de autorização: `401/403`; objeto inexistente ou
+isolado: `404` (ou erro de pedido indisponível); versão, localização ou cotação
+incompatível: `409`; rota não encontrada: `422`; limite: `429`; provedor
+indisponível/sem chave: `503`. Respostas não incluem `GEOAPIFY_API_KEY`.

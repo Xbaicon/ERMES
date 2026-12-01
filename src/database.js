@@ -245,6 +245,8 @@ transaction(() => {
     destination_snapshot_json TEXT,
     recipient_snapshot_json TEXT,
     route_snapshot_json TEXT,
+    freight_quote_required INTEGER NOT NULL DEFAULT 0 CHECK(freight_quote_required IN (0, 1)),
+    freight_quote_generation INTEGER NOT NULL DEFAULT 0,
     items_total_cents INTEGER NOT NULL DEFAULT 0,
     freight_total_cents INTEGER,
     payment_status TEXT NOT NULL DEFAULT 'pending' CHECK(payment_status IN ('pending', 'paid')),
@@ -671,33 +673,81 @@ transaction(() => {
   evolveSystemAddressSchema(db);
   evolveOrderAdjustmentSchema(db);
   evolveDeliveryTrackingSchema(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS freight_location_candidates (
+      token TEXT PRIMARY KEY,
+      address_json TEXT NOT NULL CHECK(json_valid(address_json)),
+      location_json TEXT NOT NULL CHECK(json_valid(location_json)),
+      expires_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS company_freight_locations (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+      address_json TEXT NOT NULL CHECK(json_valid(address_json)),
+      location_json TEXT NOT NULL CHECK(json_valid(location_json)),
+      confirmed_by INTEGER NOT NULL REFERENCES users(id),
+      confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS order_freight_acceptances (
+      order_id INTEGER NOT NULL REFERENCES orders(id),
+      quote_generation INTEGER NOT NULL,
+      version INTEGER NOT NULL,
+      client_id INTEGER NOT NULL REFERENCES users(id),
+      route_snapshot_json TEXT NOT NULL CHECK(json_valid(route_snapshot_json)),
+      accepted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(order_id, quote_generation)
+    );
+    CREATE TRIGGER IF NOT EXISTS order_freight_acceptance_valid BEFORE INSERT ON order_freight_acceptances
+      WHEN NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = NEW.order_id AND o.client_id = NEW.client_id
+        AND o.status = 'draft' AND o.version = NEW.version
+        AND o.freight_quote_generation = NEW.quote_generation
+        AND o.route_snapshot_json = NEW.route_snapshot_json
+        AND o.freight_total_cents IS NOT NULL)
+      BEGIN SELECT RAISE(ABORT, 'invalid freight acceptance'); END;
+    CREATE TRIGGER IF NOT EXISTS order_freight_acceptance_no_update BEFORE UPDATE ON order_freight_acceptances
+      BEGIN SELECT RAISE(ABORT, 'freight acceptance is immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS order_freight_acceptance_no_delete BEFORE DELETE ON order_freight_acceptances
+      BEGIN SELECT RAISE(ABORT, 'freight acceptance is immutable'); END;
+  `);
   db.exec(financialEntryKindTrigger);
 });
 
-const orderColumns = new Set(db.prepare("PRAGMA table_info(orders)").all().map(({ name }) => name));
-const itemColumns = new Set(db.prepare("PRAGMA table_info(order_items)").all().map(({ name }) => name));
-if (!itemColumns.has("name_snapshot")) {
-  db.exec("ALTER TABLE order_items ADD COLUMN name_snapshot TEXT");
-}
-if (!orderColumns.has("version")) {
-  db.exec("ALTER TABLE orders ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)");
-}
-if (!orderColumns.has("confirmed_at")) {
-  db.exec("ALTER TABLE orders ADD COLUMN confirmed_at TEXT");
-}
-if (!orderColumns.has("payment_paid_at")) {
-  db.exec("ALTER TABLE orders ADD COLUMN payment_paid_at TEXT");
-}
-if (!orderColumns.has("recipient_snapshot_json")) {
-  db.exec("ALTER TABLE orders ADD COLUMN recipient_snapshot_json TEXT");
-}
+db.exec("BEGIN IMMEDIATE");
+try {
+  const orderColumns = new Set(db.prepare("PRAGMA table_info(orders)").all().map(({ name }) => name));
+  if (!orderColumns.has("freight_quote_required")) {
+    db.exec("ALTER TABLE orders ADD COLUMN freight_quote_required INTEGER NOT NULL DEFAULT 0 CHECK(freight_quote_required IN (0, 1))");
+  }
+  if (!orderColumns.has("freight_quote_generation")) {
+    db.exec("ALTER TABLE orders ADD COLUMN freight_quote_generation INTEGER NOT NULL DEFAULT 0");
+  }
+  db.exec(`CREATE TRIGGER IF NOT EXISTS accepted_order_freight_identity
+    BEFORE UPDATE OF freight_quote_required, freight_quote_generation ON orders
+    WHEN EXISTS (SELECT 1 FROM order_freight_acceptances a WHERE a.order_id = OLD.id)
+      AND (NEW.freight_quote_required <> OLD.freight_quote_required
+        OR NEW.freight_quote_generation < OLD.freight_quote_generation
+        OR (OLD.status <> 'draft' AND NEW.freight_quote_generation <> OLD.freight_quote_generation))
+    BEGIN SELECT RAISE(ABORT, 'invalid accepted freight identity'); END;`);
+  const itemColumns = new Set(db.prepare("PRAGMA table_info(order_items)").all().map(({ name }) => name));
+  if (!itemColumns.has("name_snapshot")) {
+    db.exec("ALTER TABLE order_items ADD COLUMN name_snapshot TEXT");
+  }
+  if (!orderColumns.has("version")) {
+    db.exec("ALTER TABLE orders ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1)");
+  }
+  if (!orderColumns.has("confirmed_at")) {
+    db.exec("ALTER TABLE orders ADD COLUMN confirmed_at TEXT");
+  }
+  if (!orderColumns.has("payment_paid_at")) {
+    db.exec("ALTER TABLE orders ADD COLUMN payment_paid_at TEXT");
+  }
+  if (!orderColumns.has("recipient_snapshot_json")) {
+    db.exec("ALTER TABLE orders ADD COLUMN recipient_snapshot_json TEXT");
+  }
 
-const ordersWithoutRecipientSnapshot = db.prepare(`SELECT o.id, u.full_name AS recipientName
-  FROM orders o JOIN users u ON u.id = o.client_id
-  WHERE o.recipient_snapshot_json IS NULL`).all();
-if (ordersWithoutRecipientSnapshot.length) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  const ordersWithoutRecipientSnapshot = db.prepare(`SELECT o.id, u.full_name AS recipientName
+    FROM orders o JOIN users u ON u.id = o.client_id
+    WHERE o.recipient_snapshot_json IS NULL`).all();
+  if (ordersWithoutRecipientSnapshot.length) {
     const updateRecipient = db.prepare("UPDATE orders SET recipient_snapshot_json = ? WHERE id = ?");
     for (const { id, recipientName } of ordersWithoutRecipientSnapshot) {
       if (typeof recipientName !== "string" || !recipientName.trim()) {
@@ -705,20 +755,13 @@ if (ordersWithoutRecipientSnapshot.length) {
       }
       updateRecipient.run(JSON.stringify({ type: "self", name: recipientName.trim() }), id);
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
   }
-}
 
-const userColumns = new Set(db.prepare("PRAGMA table_info(users)").all().map(({ name }) => name));
-if (!userColumns.has("order_blocked_until")) {
-  db.exec("ALTER TABLE users ADD COLUMN order_blocked_until TEXT");
-}
+  const userColumns = new Set(db.prepare("PRAGMA table_info(users)").all().map(({ name }) => name));
+  if (!userColumns.has("order_blocked_until")) {
+    db.exec("ALTER TABLE users ADD COLUMN order_blocked_until TEXT");
+  }
 
-db.exec("BEGIN IMMEDIATE");
-try {
   const attemptColumns = new Set(db.prepare("PRAGMA table_info(delivery_attempts)").all()
     .map(({ name }) => name));
   if (!attemptColumns.has("invalid_code_attempts")) {
@@ -726,40 +769,33 @@ try {
       CHECK(invalid_code_attempts IN (0, 1, 2, 3))`);
     migrateLegacyInvalidCodeAttempts(db);
   }
-  db.exec("COMMIT");
-} catch (error) {
-  db.exec("ROLLBACK");
-  throw error;
-}
 
-const deliveryColumns = new Set(db.prepare("PRAGMA table_info(deliveries)").all().map(({ name }) => name));
-for (const [name, definition] of [
-  ["cancelled_at", "TEXT"],
-  ["return_reason", "TEXT"],
-  ["return_reported_at", "TEXT"],
-  ["returned_at", "TEXT"],
-  ["confirmation_code_ciphertext", "TEXT"],
-]) {
-  if (!deliveryColumns.has(name)) db.exec(`ALTER TABLE deliveries ADD COLUMN ${name} ${definition}`);
-}
+  const deliveryColumns = new Set(db.prepare("PRAGMA table_info(deliveries)").all().map(({ name }) => name));
+  for (const [name, definition] of [
+    ["cancelled_at", "TEXT"],
+    ["return_reason", "TEXT"],
+    ["return_reported_at", "TEXT"],
+    ["returned_at", "TEXT"],
+    ["confirmation_code_ciphertext", "TEXT"],
+  ]) {
+    if (!deliveryColumns.has(name)) db.exec(`ALTER TABLE deliveries ADD COLUMN ${name} ${definition}`);
+  }
 
-const deliveriesWithoutRecoverableCode = db.prepare(`SELECT id FROM deliveries
-  WHERE confirmation_code_ciphertext IS NULL
-    AND status IN ('available', 'heading_to_pickup', 'awaiting_pickup', 'in_transit', 'awaiting_confirmation')`).all();
-if (deliveriesWithoutRecoverableCode.length) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  const deliveriesWithoutRecoverableCode = db.prepare(`SELECT id FROM deliveries
+    WHERE confirmation_code_ciphertext IS NULL
+      AND status IN ('available', 'heading_to_pickup', 'awaiting_pickup', 'in_transit', 'awaiting_confirmation')`).all();
+  if (deliveriesWithoutRecoverableCode.length) {
     const updateCode = db.prepare(`UPDATE deliveries
       SET confirmation_code_hash = ?, confirmation_code_ciphertext = ? WHERE id = ?`);
     for (const { id } of deliveriesWithoutRecoverableCode) {
       const code = newConfirmationCode();
       updateCode.run(hashConfirmationCode(code), encryptConfirmationCode(code), id);
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
   }
+  db.exec("COMMIT");
+} catch (error) {
+  db.exec("ROLLBACK");
+  throw error;
 }
 
 export function transaction(work) {

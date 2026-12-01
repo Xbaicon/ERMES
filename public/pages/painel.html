@@ -49,6 +49,13 @@
           <div class="form-message" data-freight-config-message hidden></div>
           <button class="button button-dark" type="submit">Salvar parâmetros</button>
         </form>
+        <div class="dashboard-card" data-company-freight-location>
+          <h3>Localização do estabelecimento</h3>
+          <p class="form-copy" data-company-location-status>Verificando localização confirmada…</p>
+          <button class="button button-outline" type="button" data-company-location-search>Conferir localização no mapa</button>
+          <div data-company-location-choices></div>
+          <p class="form-copy">Geocodificação: Geoapify. Mapa: © OpenStreetMap contributors.</p>
+        </div>
       </section>
 
       <section class="dashboard-section" data-dashboard-section="company-chat" data-company-panel data-order-chat-panel="company" hidden>
@@ -95,6 +102,7 @@
             <p class="form-copy"><strong>Destinatário:</strong> <span data-company-draft-recipient></span></p>
             <div class="cart-items" data-company-draft-items></div>
             <div class="cart-totals"><span>Subtotal: <strong data-company-draft-subtotal>R$ 0,00</strong></span><span>Peso total: <strong data-company-draft-weight>0 kg</strong></span></div>
+            <p class="form-copy" data-company-draft-freight></p>
             <p class="form-copy">A confirma&ccedil;&atilde;o comercial congela a edi&ccedil;&atilde;o direta dos itens. Ela n&atilde;o cria entrega, pagamento ou frete.</p>
             <button class="button button-dark" type="button" data-company-draft-confirm hidden>Confirmar pedido</button>
             <label>Motivo da recusa <input data-company-draft-reason maxlength="500" placeholder="Informe o motivo da recusa"></label>
@@ -316,6 +324,9 @@
             <p class="catalog-status" data-client-draft-editor-status role="status" aria-live="polite"></p>
             <div class="cart-items" data-client-draft-items></div>
             <div class="cart-totals"><span>Subtotal: <strong data-client-draft-subtotal>R$ 0,00</strong></span><span>Peso total: <strong data-client-draft-weight>0 kg</strong></span></div>
+            <p class="form-copy" data-client-draft-freight>Frete: ainda não calculado.</p>
+            <button class="button button-outline button-small" type="button" data-client-draft-geocode>Localizar destino e calcular frete</button>
+            <div data-client-draft-location-choices></div>
             <p class="form-copy">Os valores dos itens que já pertencem ao pedido são preservados. Produtos novos usam preço e peso atuais, validados pelo servidor. Limite de 12 kg.</p>
             <div class="draft-products">
               <h4>Adicionar produtos disponíveis da mesma empresa</h4>

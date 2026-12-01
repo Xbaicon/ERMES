@@ -50,6 +50,7 @@ test("confirmacao comercial de pedido pela empresa", async (context) => {
     });
     assert.equal(response.status, 201);
     const order = (await response.json()).order;
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(order.id);
     assert.equal((await request(`/api/client/orders/${order.id}/submit`, {
       cookie, method: "POST", body: { version: 1 },
     })).status, 200);

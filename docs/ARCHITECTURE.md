@@ -578,3 +578,79 @@ A projeção distingue `ENCERRADO` do cancelamento voluntário `CANCELADO`.
 O encerramento libera o motoboy e só é válido sem tentativa e sem evidência
 de coleta. O bootstrap mantém ocorrências legadas de produto indisponível
 como histórico.
+
+## Frete operacional após Baseline 0.3 (incremento em revisão)
+
+A decisão posterior `feat/frete-operacional` resolve a fonte operacional de
+RF-025/MEL-005 sem alterar as baselines históricas. ViaCEP auxilia cadastro sem
+ser obrigatório nem fornecer coordenadas. `src/freight-providers.js` consulta
+Geoapify Geocoding e Routing no backend; `GEOAPIFY_API_KEY` nunca é enviada ao
+navegador. `src/operational-freight.js` liga candidatos temporários, origem da
+empresa e destino do Pedido à rota por motocicleta. `src/freight.js` converte
+metros e segundos em uma razão exata de inteiros decimais antes do arredondamento
+único em centavos. Não há rota alternativa ou fallback de preço fictício.
+O parser de Routing normaliza a grafia de `distance_units` e aceita apenas
+representações de metros (`Meters`, `meters`, `m`); a distância numérica não é
+arredondada na leitura. Candidatos de Geocoding são avaliados individualmente
+antes de remover localizações equivalentes. Dentro de cada grupo, prevalecem
+elegibilidade, menor número de divergências, menor número de campos sem
+verificação e maior confiança. Localizações distintas continuam separadas.
+
+`freight_location_candidates` guarda por dez minutos opções verificadas e token
+aleatório vinculado ao endereço. `company_freight_locations` guarda endereço
+cadastral e candidato confirmado pelo RESPONSAVEL. Empresas antigas continuam
+sem localização até confirmação explícita. `orders.freight_quote_required` vale
+1 para Pedidos criados pelo novo fluxo e 0 em registros anteriores à migração;
+`freight_quote_generation` impede resposta externa antiga de substituir cotação
+nova. `order_freight_acceptances` registra de forma append-only a ciência do
+cliente para a geração corrente. `route_snapshot_json` contém a entrada original,
+a localização interpretada e confirmada, rota, tarifas e componentes do preço;
+`freight_total_cents` separa cotação zero de ausência (`NULL`). Não se mantém
+transação SQLite durante espera da rede. Versões, sessão, composição, endereço,
+origem e tarifas são revalidados na transação que grava a cotação.
+Na inicialização SQLite, as verificações de colunas legadas e respectivos
+`ALTER TABLE` são serializados por `BEGIN IMMEDIATE`, incluindo a migração de
+`order_items.name_snapshot`. Falhas desfazem conjuntamente as alterações dessa
+etapa; inicializações concorrentes reavaliam o esquema após adquirir o lock.
+
+A empresa não confirma `draft` sem cotação íntegra e ciência atual; uma alteração
+de tarifa ou origem exige novo cálculo e submissão. Depois da confirmação,
+pagamento e distribuição usam os valores históricos. Ajustes excepcionais
+pré-coleta reutilizam rota e tarifas aceitas, recalculam apenas peso e preço, e
+registram pagamentos/reembolsos por componente no ledger append-only. A coluna
+aditiva `freight_payment_at` permite pagamento adicional exclusivo do frete em
+bancos SQLite existentes sem reescrever o CHECK histórico de `paid_at`.
+
+Proteções atuais em memória: até 8 chamadas públicas e 30 autenticadas por
+identidade/minuto, no máximo 6 consultas externas concorrentes, deduplicação de
+consultas simultâneas equivalentes, timeout de 6,5 s, token por 10 min. Não há
+cache permanente de respostas de geocodificação/rota. No deploy serverless da
+Vercel, cotas em memória são locais a cada instância e **não garantem limite
+global**; antes de expor volumes altos, validar política do Geoapify e escolher
+controle compartilhado autorizado. Falhas de ViaCEP ou do mapa não inventam
+preço. A validação com provedor real, GPS físico e navegadores móveis permanece
+pendente. Tile map usa crédito OpenStreetMap, e as consultas exibem crédito
+Geoapify. Endereço, número, CEP, cidade e UF são enviados ao Geoapify; nomes,
+telefones e documentos não são enviados.
+
+Geocoding e Routing solicitam explicitamente JSON. Uma resposta de geocodificação
+sem o array de resultados é uma falha de contrato. A localização exige building ou
+amenity, coordenadas e correspondência cadastral, com match_type full_match ou
+match_by_building. A confiança geral e as confianças de cidade, rua e edifício,
+quando estas últimas estão presentes, precisam ser numéricas no intervalo (0, 1].
+Ranking ausente ou incompatível impede a seleção. Esses sinais complementam a
+confirmação visual. Endereços reais incompletos na base externa podem continuar
+sem cotação, mesmo após a conferência e nova consulta.
+
+Na confirmação e no pagamento, o servidor compara a rota completa com o registro
+imutável de aceite do Pedido e da geração, ignorando a ordem das chaves JSON.
+Após um ajuste, a rota original continua vinculada à evidência aceita e as diferenças
+financeiras seguem o histórico de ajustes. Os controles pressupõem a integridade
+do SQLite e de seus gatilhos. Um administrador irrestrito pode substituir a base.
+
+Para o ViaCEP, a janela é de 60 segundos, com oito consultas por endereço de rede
+do socket e até 120 chamadas externas por instância. Há deduplicação em andamento
+e cache de até 256 CEPs por cinco minutos. O limitador elimina janelas expiradas
+na próxima consulta e limita a tabela compartilhada a 5.000 identidades/janelas.
+O limite concorrente compartilhado é seis. Em proxy, visitantes podem compartilhar
+a identidade. Reavaliar os limites entre instâncias antes do deploy na Vercel.

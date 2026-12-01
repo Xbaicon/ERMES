@@ -1,4 +1,5 @@
 import { orderStatusLabel } from "./presentation.js";
+import { createLocationChooser } from "./freight-location.js";
 const WEIGHT_LIMIT_KG = 12;
 
 function validPositiveInteger(value) {
@@ -75,6 +76,10 @@ export function createDraftEditor(initialOrder) {
     get company() { return { ...order.company }; },
     get destinationSnapshot() { return { ...order.destinationSnapshot }; },
     get recipientSnapshot() { return { ...order.recipientSnapshot }; },
+    get freightTotalCents() { return order.freightTotalCents ?? null; },
+    get routeSnapshot() { return order.routeSnapshot ?? null; },
+    get dirty() { return JSON.stringify([...items].map(([id, item]) => [id, item.quantity]))
+      !== JSON.stringify([...persistedItems].map(([id, item]) => [id, item.quantity])); },
     lines,
     totals,
     setQuantity,
@@ -140,12 +145,31 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
   const productsStatus = document.querySelector("[data-client-draft-products-status]");
   const saveButton = document.querySelector("[data-client-draft-save]");
   const submitButton = document.querySelector("[data-client-draft-submit]");
+  const geocodeButton = document.querySelector("[data-client-draft-geocode]");
+  const freightStatus = document.querySelector("[data-client-draft-freight]");
   let drafts = [];
   let editor = null;
   let saver = null;
   let availableProducts = [];
   let listLoading = false;
   let detailLoading = false;
+  const locationContainer = document.querySelector("[data-client-draft-location-choices]");
+  const locationChooser = locationContainer && typeof document.createElement === "function"
+    ? createLocationChooser(locationContainer, {
+    api,
+    requestPath: () => `/api/client/orders/${editor?.id}/freight-locations`,
+    onConfirm: async (token) => {
+      const orderId = editor.id;
+      await api(`/api/client/orders/${orderId}/freight-quote`, {
+        method: "POST", body: JSON.stringify({ token }),
+      });
+      if (editor?.id !== orderId) return;
+      const { order } = await api(`/api/client/orders/${orderId}`);
+      if (editor?.id !== orderId) return;
+      editor.replace(order);
+      renderEditor();
+    },
+    }) : { load: async () => {}, clear: () => {} };
 
   const setStatus = (element, value, type = "") => {
     element.textContent = value;
@@ -161,6 +185,11 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
   ].filter(Boolean).join(" · ");
   const selectedId = () => editor?.id || null;
   const busy = () => listLoading || detailLoading || saver?.pending;
+  document.addEventListener?.("ermes:logout", () => {
+    locationChooser.clear();
+    editor = null;
+    detail.hidden = true;
+  });
 
   const renderList = () => {
     list.innerHTML = drafts.map((draft) => `
@@ -208,6 +237,10 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
       </div>`).join("");
     subtotal.textContent = money(totals.itemsTotalCents);
     weight.textContent = `${totals.weightKg.toLocaleString("pt-BR", { maximumFractionDigits: 6 })} kg`;
+    if (freightStatus) freightStatus.textContent = editor.freightTotalCents === null
+      ? "Frete: ainda não calculado. Localize o destino para enviar o Pedido."
+      : `Frete: ${money(editor.freightTotalCents)} · Total: ${money(totals.itemsTotalCents + editor.freightTotalCents)}`
+        + (editor.routeSnapshot ? ` · ${editor.routeSnapshot.distanceMeters.toLocaleString("pt-BR")} m · ${Math.round(editor.routeSnapshot.durationSeconds / 60)} min estimados.` : ".");
     setStatus(editorStatus, !lines.length ? "O pedido precisa manter ao menos um item."
       : exceedsLimit ? "Peso acima de 12 kg. Reduza quantidades ou remova itens."
         : `${lines.length} produto(s) na edição.`, !lines.length || exceedsLimit ? "error" : "");
@@ -219,7 +252,9 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
                 aria-label="Adicionar ${escapeAttribute(product.name)} ao pedido" ${saver.pending ? "disabled" : ""}>Adicionar ao pedido</button>
       </article>`).join("");
     saveButton.disabled = !editor.editable || saver.pending || !lines.length || exceedsLimit;
-    if (submitButton) submitButton.disabled = saveButton.disabled || busy();
+    if (submitButton) submitButton.disabled = saveButton.disabled || busy()
+      || editor.freightTotalCents === null || editor.dirty;
+    if (geocodeButton) geocodeButton.disabled = saveButton.disabled || busy();
     if (!editor.editable) {
       products.innerHTML = '';
       itemsContainer.querySelectorAll?.('button').forEach((button) => { button.disabled = true; });
@@ -254,6 +289,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
   }
 
   async function loadDraft(orderId) {
+    locationChooser.clear();
     if (busy()) return;
     detailLoading = true;
     message.hidden = true;
@@ -290,7 +326,8 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     } finally {
       detailLoading = false;
       detail.setAttribute("aria-busy", "false");
-      if (submitButton) submitButton.disabled = saveButton.disabled || busy();
+      if (submitButton) submitButton.disabled = saveButton.disabled || busy()
+        || editor?.freightTotalCents === null || editor?.dirty;
       renderList();
     }
   }
@@ -300,6 +337,15 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     if (button) loadDraft(Number(button.dataset.clientDraftId));
   });
   reloadButton.addEventListener("click", loadDrafts);
+  geocodeButton?.addEventListener("click", async () => {
+    if (!editor?.editable || busy()) return;
+    try {
+      const saved = await saver.save();
+      editor.replace(saved);
+      renderEditor();
+      await locationChooser.load();
+    } catch (error) { showMessage(message, error.message); }
+  });
   itemsContainer.addEventListener("click", (event) => {
     const button = event.target.closest("[data-draft-action]");
     if (!button || !editor || !editor.editable || detailLoading || saver.pending) return;

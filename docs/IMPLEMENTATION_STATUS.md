@@ -289,3 +289,24 @@ permanece pendente.
 - Bootstrap novo/existente/repetido não infere responsabilidade, ciclos, refunds
   ou bloqueios. CLIENTE, impedimento externo, cancelamentos, ausência/recusa,
   `confirmation_failed`, conclusão normal e ledger append-only permanecem cobertos.
+
+## Incremento posterior: frete operacional e FRONT-01 (aguardando revisão independente)
+
+A decisão explícita posterior à Baseline 0.3 selecionou ViaCEP (preenchimento
+cadastral), Geoapify Geocoding (localização confirmável) e Geoapify Routing
+(motocicleta, distância e tempo). O backend calcula a tarifa efetiva da empresa
+com peso dos snapshots, preserva a cotação em `route_snapshot_json` e
+`freight_total_cents` e exige ciência do cliente antes da confirmação comercial.
+Clientes e empresas veem frete e total; o simulador público FRONT-01 estima sem
+Pedido ou lançamento. O painel do RESPONSAVEL permite confirmar a origem.
+
+Ajustes comerciais pré-coleta com rota histórica recalculam frete usando o peso
+proposto e lançam diferenças de produtos e frete separadamente. Pedidos já
+confirmados sem frete permanecem legados com `NULL`; não há preenchimento
+retroativo. Ajustes legados com frete conhecido, mas sem rota/tarifa autoritativa,
+continuam bloqueando mudança de peso para reconciliação explícita.
+
+A implementação está em revisão; os testes usam respostas simuladas. Ainda são
+necessários teste real da chave configurada pela equipe, aferição de endereços
+ambíguos, cotas e provedor no computador afetado, navegador móvel e validação
+física. A aprovação final de MEL-005 e FRONT-01 não foi antecipada por esta nota.

@@ -31,3 +31,13 @@ rastreabilidade; a Baseline 0.3 ainda não foi aprovada nem encerrada.
 - Conferir a compatibilidade normativa entre baselines, incluindo os 21 critérios oficiais da seção 15 e a estratégia de testes da seção 15.1 da especificação consolidada da 0.3.
 - Executar o smoke com GPS e permissões em celular físico.
 - Validar o carregamento com um provedor cartográfico real. O smoke no Chromium usou geolocalização e tiles simulados e verificou o fallback em caso de indisponibilidade.
+
+## Frete operacional — validações externas pendentes
+
+O incremento posterior à Baseline 0.3 usa ViaCEP e Geoapify por decisão
+explícita. Os testes automatizados não fazem chamadas reais. Permanecem
+pendentes: verificar endereços públicos ambíguos com o Geoapify real, confirmar
+cotas e atribuições no plano contratado, testar o mapa e o HTTP 403 no computador
+afetado, e testar formulário e confirmação visual em celular físico. A limitação
+de quota em memória por instância na Vercel exige observação antes de exposição
+pública em escala. Esses itens não são considerados aprovados pelo teste simulado.

@@ -20,7 +20,7 @@ export function configuredTiles(document) {
     inspectResponses: false };
 }
 
-function inspectableTileLayer(layer, fetchTile, objectUrls) {
+export function inspectableTileLayer(layer, fetchTile, objectUrls) {
   const inFlight = new WeakMap();
   const blobUrls = new WeakMap();
   layer.createTile = (coords, done) => {

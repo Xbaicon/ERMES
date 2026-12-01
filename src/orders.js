@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { adjustmentDetails } from "./order-adjustments.js";
 import { commercialEvidence } from "./order-commercial-schema.js";
 import { officialOrderStatus, terminalDeliveryEvent } from "./official-statuses.js";
 import { db, recordCompanyAuditInTransaction, transaction } from "./database.js";
-import { MAX_ORDER_WEIGHT_KG } from "./freight.js";
+import { MAX_ORDER_WEIGHT_KG, calculateFreightFromRoute } from "./freight.js";
 import { createDeliveryForEligibleOrderInTransaction } from "./delivery-creation.js";
 import { normalizeAddress } from "./address.js";
 import { orderRefundSummary, recordPaymentInTransaction } from "./finance.js";
@@ -189,7 +190,11 @@ function findOwnedOrder(clientId, orderId, allowRejected = false) {
                                    o.status, CAST(o.items_total_cents AS TEXT) AS itemsTotalCents,
                                    o.destination_snapshot_json AS destinationSnapshotJson,
                                    o.recipient_snapshot_json AS recipientSnapshotJson,
-                                   o.version, o.created_at AS createdAt, o.updated_at AS updatedAt,
+                                   o.version, o.freight_quote_required AS freightQuoteRequired,
+                                   o.freight_quote_generation AS freightQuoteGeneration,
+                                   o.route_snapshot_json AS routeSnapshotJson,
+                                   o.freight_total_cents AS freightTotalCents,
+                                   o.created_at AS createdAt, o.updated_at AS updatedAt,
                                    c.name AS companyName
                             FROM orders o
                             JOIN companies c ON c.id = o.company_id
@@ -258,6 +263,8 @@ function mapDraftOrder(order, items) {
       productId, name, quantity, unitPriceCents: Number(unitPriceCents), unitWeightKg,
     })),
     ...totals,
+    freightTotalCents: order.freightTotalCents ?? null,
+    routeSnapshot: order.routeSnapshotJson ? JSON.parse(order.routeSnapshotJson) : null,
     destinationSnapshot: destinationSnapshot(order.destinationSnapshotJson),
     recipientSnapshot: recipientSnapshot(order.recipientSnapshotJson),
   };
@@ -295,6 +302,8 @@ export function getDraftOrder(clientId, orderId) {
 
 function findCompanyDraftOrder(companyId, orderId) {
   const order = db.prepare(`SELECT o.id, o.status, o.version,
+                                   o.freight_total_cents AS freightTotalCents,
+                                   o.route_snapshot_json AS routeSnapshotJson,
                                    o.destination_snapshot_json AS destinationSnapshotJson,
                                    o.recipient_snapshot_json AS recipientSnapshotJson
                             FROM orders o
@@ -315,6 +324,8 @@ function mapCompanyDraftOrder(order, items) {
       productId, name, quantity, unitPriceCents: Number(unitPriceCents), unitWeightKg,
     })),
     ...totals,
+    freightTotalCents: order.freightTotalCents ?? null,
+    routeSnapshot: order.routeSnapshotJson ? JSON.parse(order.routeSnapshotJson) : null,
     destinationSnapshot: destinationSnapshot(order.destinationSnapshotJson),
     recipientSnapshot: recipientSnapshot(order.recipientSnapshotJson),
   };
@@ -326,6 +337,9 @@ export function listCompanyDraftOrders(companyId) {
                      WHERE o.company_id = ? AND o.status = 'draft'
                        AND EXISTS (SELECT 1 FROM order_submissions s
                          WHERE s.order_id = o.id AND s.version = o.version)
+                       AND (o.freight_quote_required = 0 OR EXISTS
+                         (SELECT 1 FROM order_freight_acceptances a WHERE a.order_id = o.id
+                           AND a.quote_generation = o.freight_quote_generation AND a.version = o.version))
                      ORDER BY o.updated_at DESC, o.id DESC`).all(companyId).map((order) => {
     const items = loadStoredItems(order.id);
     const totals = calculateDraftTotals(items);
@@ -389,6 +403,8 @@ export function updateDraftOrderItems(clientId, orderId, body) {
     }
     const update = db.prepare(`UPDATE orders
                                SET items_total_cents = ?, version = version + 1,
+                                   route_snapshot_json = NULL, freight_total_cents = NULL,
+                                   freight_quote_generation = freight_quote_generation + 1,
                                    updated_at = CURRENT_TIMESTAMP
                                WHERE id = ? AND client_id = ? AND status = 'draft'`)
       .run(totals.itemsTotalCents, order.id, clientId);
@@ -397,20 +413,77 @@ export function updateDraftOrderItems(clientId, orderId, body) {
     }
 
     return mapDraftOrder({ ...order, version: order.version + 1,
+      routeSnapshotJson: null, freightTotalCents: null,
       updatedAt: new Date().toISOString() }, resultingItems);
   });
 }
 
 function findCompanyOrderForConfirmation(companyId, orderId) {
-  const order = db.prepare(`SELECT o.id, o.status, o.version,
+  const order = db.prepare(`SELECT o.id, o.company_id AS companyId, o.status, o.version,
                                    CAST(o.items_total_cents AS TEXT) AS itemsTotalCents,
                                    o.destination_snapshot_json AS destinationSnapshotJson,
                                    o.recipient_snapshot_json AS recipientSnapshotJson,
-                                   o.confirmed_at AS confirmedAt
+                                   o.confirmed_at AS confirmedAt,
+                                   o.freight_quote_required AS freightQuoteRequired,
+                                   o.freight_quote_generation AS freightQuoteGeneration,
+                                   o.freight_total_cents AS freightTotalCents,
+                                   o.route_snapshot_json AS routeSnapshotJson
                             FROM orders o
                             WHERE o.id = ? AND o.company_id = ?`).get(orderId, companyId);
   if (!order) throw orderError("Pedido n\u00e3o encontrado.", 404);
   return order;
+}
+
+function requireCurrentFreightQuote(order, totals, { live = true } = {}) {
+  if (!order.freightQuoteRequired) return;
+  let route;
+  try { route = JSON.parse(order.routeSnapshotJson); } catch { throw orderError("Calcule o frete antes de enviar o Pedido.", 409); }
+  if (!route || route.provider !== "geoapify" || route.mode !== "motorcycle") {
+    throw orderError("A cotação preservada é inválida. Recalcule o frete.", 409);
+  }
+  const freightCents = typeof order.freightTotalCents === "string"
+    ? Number(order.freightTotalCents) : order.freightTotalCents;
+  if (!live && route?.version !== order.version) {
+    if (!db.prepare(`SELECT 1 FROM order_adjustments WHERE order_id = ? AND state = 'applied'
+      AND base_version >= ? AND base_version < ?`).get(order.id, route.version, order.version)) {
+      throw orderError("O histórico comercial da cotação exige reconciliação.", 409);
+    }
+    return;
+  }
+  if (route.version !== order.version || route.generation !== order.freightQuoteGeneration
+    || route.weightKg !== totals.weightKg
+    || !isDeepStrictEqual(route.destination?.address, destinationSnapshot(order.destinationSnapshotJson))
+    || !Number.isSafeInteger(freightCents)
+    || calculateFreightFromRoute({ weightKg: totals.weightKg,
+      distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
+      config: route.tariffs }).totalCents !== freightCents) {
+    throw orderError("A cotação do frete está ausente ou desatualizada. Recalcule antes de continuar.", 409);
+  }
+  if (live) {
+    const company = db.prepare("SELECT address_json AS addressJson FROM companies WHERE id = ?").get(order.companyId);
+    const origin = db.prepare("SELECT address_json AS addressJson, location_json AS locationJson FROM company_freight_locations WHERE company_id = ?").get(order.companyId);
+    const config = db.prepare(`SELECT under_1kg_cents AS under1KgCents, from_1_to_3kg_cents AS from1To3KgCents,
+      from_3_to_8kg_cents AS from3To8KgCents, from_8_to_12kg_cents AS from8To12KgCents,
+      per_km_cents AS perKmCents, per_minute_cents AS perMinuteCents FROM freight_configs WHERE company_id = ?`).get(order.companyId);
+    if (!origin || origin.addressJson !== company.addressJson
+      || !isDeepStrictEqual(route.origin, { address: JSON.parse(origin.addressJson), location: JSON.parse(origin.locationJson) })
+      || !isDeepStrictEqual(route.tariffs, { ...config })) {
+      throw orderError("Origem ou tarifas alteradas. Recalcule o frete e confirme o novo valor.", 409);
+    }
+  }
+}
+
+function requireAcceptedQuote(order) {
+  if (!order.freightQuoteRequired) return;
+  const accepted = db.prepare(`SELECT version, route_snapshot_json AS snapshot FROM order_freight_acceptances
+    WHERE order_id = ? AND quote_generation = ?`).get(order.id, order.freightQuoteGeneration);
+  if (accepted) {
+    try {
+      const current = JSON.parse(order.routeSnapshotJson);
+      if (accepted.version === current.version && isDeepStrictEqual(current, JSON.parse(accepted.snapshot))) return;
+    } catch { /* invalid stored evidence */ }
+  }
+  throw orderError("O frete diverge da cotação aceita pelo cliente.", 409);
 }
 
 function confirmationSnapshot(order) {
@@ -434,6 +507,7 @@ function confirmationSnapshot(order) {
     || requiredAddressFields.some((field) => typeof snapshot[field] !== "string" || !snapshot[field].trim())) {
     throw orderError("O pedido n\u00e3o possui um destino preservado v\u00e1lido.", 409);
   }
+  requireCurrentFreightQuote(order, totals, { live: order.status === "draft" });
   return { items, totals, snapshot, recipient };
 }
 
@@ -460,6 +534,9 @@ function findOwnedOrderForPayment(clientId, orderId) {
                                    o.destination_snapshot_json AS destinationSnapshotJson,
                                    o.recipient_snapshot_json AS recipientSnapshotJson,
                                    o.payment_status AS paymentStatus,
+                                   o.version, o.freight_quote_required AS freightQuoteRequired,
+                                   o.freight_quote_generation AS freightQuoteGeneration,
+                                   o.route_snapshot_json AS routeSnapshotJson,
                                    o.payment_paid_at AS paymentPaidAt,
                                    o.confirmed_at AS confirmedAt,
                                    o.created_at AS createdAt, o.updated_at AS updatedAt,
@@ -487,6 +564,7 @@ function validatePaymentState(order) {
 }
 
 function paymentSnapshot(order) {
+  requireAcceptedQuote(order);
   let confirmation;
   try {
     confirmation = confirmationSnapshot(order);
@@ -544,6 +622,9 @@ function mapClientConfirmedOrder(order, snapshot, summary = false) {
 
 export function listClientConfirmedOrders(clientId) {
   return db.prepare(`SELECT o.id, o.client_id AS clientId, o.company_id AS companyId,
+                            o.version, o.freight_quote_required AS freightQuoteRequired,
+                            o.freight_quote_generation AS freightQuoteGeneration,
+                            o.route_snapshot_json AS routeSnapshotJson,
                             o.status, CAST(o.items_total_cents AS TEXT) AS itemsTotalCents,
                             CAST(o.freight_total_cents AS TEXT) AS freightTotalCents,
                             o.destination_snapshot_json AS destinationSnapshotJson,
@@ -619,6 +700,7 @@ export function confirmCompanyDraftOrder(companyId, orderId, actorUserId, body) 
   const input = parseOrderConfirmation(body);
   return transaction(() => {
     const order = findCompanyOrderForConfirmation(companyId, orderId);
+    requireAcceptedQuote(order);
     if (order.status === "confirmed") {
       if (order.version !== input.version) {
         throw orderError("A vers\u00e3o analisada n\u00e3o corresponde \u00e0 vers\u00e3o confirmada do pedido.", 409);
@@ -659,6 +741,10 @@ export function submitClientOrder(clientId, orderId, body) {
     if (order.version !== version) throw orderError("A versão do pedido foi alterada.", 409);
     const snapshot = confirmationSnapshot(order);
     requireProcessableSystemAddress(snapshot.snapshot);
+    if (order.freightQuoteRequired) db.prepare(`INSERT INTO order_freight_acceptances
+      (order_id, quote_generation, version, client_id, route_snapshot_json)
+      SELECT id, freight_quote_generation, version, client_id, route_snapshot_json
+      FROM orders WHERE id = ? ON CONFLICT(order_id, quote_generation) DO NOTHING`).run(order.id);
     db.prepare(`INSERT INTO order_submissions (order_id, version, submitted_by_user_id)
       VALUES (?, ?, ?) ON CONFLICT(order_id, version) DO NOTHING`).run(order.id, version, clientId);
     return mapDraftOrder(order, loadStoredItems(order.id));
@@ -736,8 +822,8 @@ export function createDraftOrder(clientId, body) {
 
     const orderId = Number(db.prepare(`INSERT INTO orders
       (client_id, company_id, status, destination_snapshot_json, recipient_snapshot_json,
-       items_total_cents)
-      VALUES (?, ?, 'draft', ?, ?, ?)`).run(clientId, company.id, JSON.stringify(address),
+       items_total_cents, freight_quote_required)
+      VALUES (?, ?, 'draft', ?, ?, ?, 1)`).run(clientId, company.id, JSON.stringify(address),
       JSON.stringify(recipient), totals.itemsTotalCents).lastInsertRowid);
     const insertItem = db.prepare(`INSERT INTO order_items
       (order_id, product_id, quantity, unit_price_cents, unit_weight_kg, name_snapshot)

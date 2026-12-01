@@ -182,6 +182,7 @@ test("destino e destinatário preservados no pedido", async (context) => {
     const companyDetail = await request(`/api/company/orders/${manualOrder.id}`, { cookie: companyCookie });
     assert.equal(companyDetail.status, 200);
     const currentDraft = (await companyDetail.json()).order;
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(manualOrder.id);
     assert.deepEqual(currentDraft.destinationSnapshot, normalizedManualAddress);
     assert.deepEqual(currentDraft.recipientSnapshot, { type: "other", name: "Pessoa Autorizada" });
 

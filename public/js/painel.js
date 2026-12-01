@@ -7,6 +7,8 @@ import { setupOrderChat } from "./order-chat.js";
 import { setupDashboardNavigation } from "./dashboard-navigation.js";
 import { vehicleLabel } from "./presentation.js";
 import { createSessionEvents } from "./session-events.js";
+import { bindPostalLookup } from "./postal-lookup.js";
+import { createLocationChooser } from "./freight-location.js";
 
 (function () {
   "use strict";
@@ -93,6 +95,21 @@ import { createSessionEvents } from "./session-events.js";
 
   async function setupCompany(user) {
     const canAdminister = user.companyProfile === "RESPONSAVEL";
+    if (canAdminister) {
+      const status = document.querySelector("[data-company-location-status]");
+      const chooser = createLocationChooser(document.querySelector("[data-company-location-choices]"), {
+        api, requestPath: "/api/company/freight-location/candidates",
+        onConfirm: async (token) => {
+          await api("/api/company/freight-location", { method: "POST", body: JSON.stringify({ token }) });
+          status.textContent = "Localização do estabelecimento confirmada.";
+        },
+      });
+      document.querySelector("[data-company-location-search]").addEventListener("click", () => chooser.load());
+      document.addEventListener("ermes:logout", () => chooser.clear(), { once: true });
+      api("/api/company/freight-location").then(({ confirmed }) => {
+        status.textContent = confirmed ? "Localização confirmada para cotações." : "Confirme a localização antes de cotar frete.";
+      }).catch((error) => { status.textContent = error.message; });
+    }
     document.querySelector("[data-product-form]").hidden = !canAdminister;
     const productForm = document.querySelector("[data-product-form]");
     if (canAdminister) productForm.addEventListener("submit", async (event) => {
@@ -182,6 +199,7 @@ import { createSessionEvents } from "./session-events.js";
 
   async function setupDefaultAddress() {
     const form = document.querySelector("[data-default-address-form]");
+    bindPostalLookup(form, { api });
     const message = document.querySelector("[data-default-address-message]");
     const button = document.querySelector("[data-default-address-submit]");
     let isReady = false;
