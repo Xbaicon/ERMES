@@ -389,3 +389,14 @@ export async function motorcycleRoute(origin, destination, options = {}) {
   }
   return { distanceMeters: result.distance, durationSeconds: result.time };
 }
+
+// Assistência cadastral: este resultado não é candidato confirmado nem cotação.
+export async function reverseClientAddress(latitude, longitude, options={}) {
+  if (!coordinates({lat:latitude,lon:longitude})) throw providerError('Coordenadas inválidas.',400);
+  const url=geoapifyUrl('geocode/reverse',{lat:latitude,lon:longitude,lang:'pt',limit:1,format:'json'});
+  const {results}=await remoteJson(url,{key:`reverse-client:${latitude},${longitude}`,...options})??{};
+  const feature=results?.[0];
+  if(!feature || feature.country_code!=='br') throw providerError('Endereço não identificado. Preencha manualmente.',422);
+  return {postalCode:String(feature.postcode||'').replace(/\D/g,''),street:feature.street||'',number:feature.housenumber||'',
+    neighborhood:feature.suburb||feature.district||'',city:feature.city||'',state:normalizeBrazilianState(feature.state_code,feature.state)||'',complement:''};
+}

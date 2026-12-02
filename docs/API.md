@@ -1385,3 +1385,41 @@ até 20 s, dentro do orçamento total de 35 s. Timeout definitivo, conexão
 indisponível, autenticação inválida e limite do provedor retornam mensagens
 públicas próprias, sem dados da requisição ao provedor. A interface sinaliza
 consultas demoradas enquanto aguarda a resposta.
+
+## Encerramento funcional — contratos complementares (em revisão)
+
+- `PATCH /api/company/products/:id`: RESPONSAVEL proprietário; aceita `name`,
+  `description`, `priceCents`, `unitWeightKg`, `isAvailable` ou `archived: true`.
+  Arquivar torna o produto indisponível e somente leitura. Referências e snapshots
+  anteriores permanecem. Mudanças registram ator e versões anterior/posterior em
+  `product_changes`. Produtos indisponíveis precisam ser removidos antes de uma
+  nova submissão do Pedido em montagem.
+- `PATCH /api/company/couriers/:id/vehicle`: RESPONSAVEL proprietário;
+  `vehicleType: motorcycle` e dados opcionais `vehicleIdentifier`, `plate`, `cnh`.
+  Cadastros antigos não são convertidos automaticamente.
+- `POST /api/client/orders/:id/destination`: `{version,address}` normalizado;
+  somente montagem, proprietário e versão vigente. Mudança material incrementa
+  versão e geração da cotação, remove rota/frete e exige nova confirmação.
+- `POST /api/client/orders/:id/cancel-draft`: `{version,confirm:true}`;
+  somente montagem não submetida. Persiste evidência imutável e responde
+  `officialStatus: CANCELADO`; sai da lista de montagem, sem financeiro ou Entrega.
+  O status físico legado permanece draft, protegido pela evidência terminal.
+- `GET /api/client/orders/cancelled` e `GET /api/client/orders/cancelled/:id`:
+  histórico de cancelamentos em montagem do cliente autenticado. O detalhe inclui
+  composição e endereço preservados, `officialStatus: CANCELADO`, `readOnly: true`
+  e a evidência `{cancelledAt,version}`. Outro cliente recebe 404. A consulta
+  histórica não libera edição ou pagamento.
+- A confirmação empresarial revalida produtos arquivados ou indisponíveis na
+  transação. Retorna 409 com orientação para ajuste comercial ou recusa; pedidos
+  anteriormente confirmados conservam seus snapshots.
+- `GET/POST /api/client/deliveries/:id/chat` e equivalente `/courier/`:
+  GET retorna `chat` com `assignmentId`, `readOnly` e `messages`; POST exige
+  `{assignmentId,message}` (1–2000 caracteres após trim). ID da atribuição é o
+  evento de aceite. Cliente consulta suas atribuições anteriores; motoboy consulta
+  apenas a atribuição vigente enquanto autorizado. Mensagens são imutáveis.
+- `POST /api/client/location-address`: cliente autenticado, `{latitude,longitude}`;
+  retorna endereço cadastral sugerido por reversa. Não confirma localização nem
+  produz cotação. O fluxo posterior normal de confirmação e frete é obrigatório.
+
+Cadastro de cliente rejeita data impossível, ano zero e data de nascimento
+futura. Não há idade mínima nova. Senhas não são aparadas ou normalizadas.

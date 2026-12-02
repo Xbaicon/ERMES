@@ -250,3 +250,6 @@
   if (page === "cliente") setupClientRegistration();
   if (page === "empresa") setupCompanyRegistration();
 })();
+
+const birthInput=document.querySelector('[name="birthDate"]');
+if(birthInput){birthInput.max=new Date().toISOString().slice(0,10);birthInput.min="0001-01-01";}

@@ -377,6 +377,7 @@ test("bootstrap completo migra ocorrências legadas, reverte falha e repete sem 
         for (const [table, rows] of Object.entries(beforeData)) {
           const expected = table === "users" ? rows.map((row) => Object.assign(Object.create(null),
             row, { company_profile: row.role === "company" ? "RESPONSAVEL" : null }))
+            : table === "products" ? rows.map(row => Object.assign(Object.create(null), row, { archived_at: null }))
             : table === "order_items" ? rows.map((row) => Object.assign(Object.create(null),
               row, { name_snapshot: null }))
               : table === "orders" ? rows.map((row) => Object.assign(Object.create(null), row,

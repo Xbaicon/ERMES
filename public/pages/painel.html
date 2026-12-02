@@ -152,7 +152,7 @@
             </div>
             <div class="form-grid">
               <div class="form-field"><label for="courier-phone">Telefone</label><input id="courier-phone" name="phone" data-mask="phone" maxlength="15" required /></div>
-              <div class="form-field"><label for="courier-vehicle">Veículo</label><select id="courier-vehicle" name="vehicleType" required><option value="">Selecione</option><option value="motorcycle">Moto</option><option value="bicycle">Bicicleta</option><option value="car">Carro</option><option value="walking">A pé</option></select></div>
+              <div class="form-field"><label for="courier-vehicle">Veículo</label><select id="courier-vehicle" name="vehicleType" required><option value="">Selecione</option><option value="motorcycle">Moto</option></select></div>
             </div>
             <div class="form-grid">
               <div class="form-field"><label for="courier-plate">Placa/identificação</label><input id="courier-plate" name="plate" /></div>
@@ -326,12 +326,25 @@
             <h3>Pedidos em rascunho</h3>
             <p class="catalog-status" data-client-drafts-status role="status" aria-live="polite">Carregando pedidos em rascunho…</p>
             <div class="catalog-company-list draft-list" data-client-drafts-list aria-label="Pedidos em rascunho"></div>
+            <h3>Pedidos cancelados</h3>
+            <p class="catalog-status" data-cancelled-drafts-status role="status" aria-live="polite"></p>
+            <div class="catalog-company-list draft-list" data-cancelled-drafts-list aria-label="Histórico de Pedidos cancelados"></div>
+            <div class="dashboard-card" data-cancelled-draft-detail hidden></div>
           </div>
           <div class="dashboard-card draft-editor" data-client-draft-detail aria-busy="false" hidden>
             <h3 data-client-draft-title tabindex="-1">Selecione um pedido</h3>
             <p class="form-copy"><strong>Empresa:</strong> <span data-client-draft-company></span></p>
             <p class="form-copy"><strong>Destino preservado:</strong> <span data-client-draft-address></span></p>
             <p class="form-copy"><strong>Destinatário:</strong> <span data-client-draft-recipient></span></p>
+            <details><summary>Alterar destino em montagem</summary><form data-draft-destination-form class="form">
+<label>CEP<input name="postalCode" required></label>
+<label>Logradouro<input name="street" required></label>
+<label>Número<input name="number" required></label>
+<label>Complemento<input name="complement" ></label>
+<label>Bairro<input name="neighborhood" required></label>
+<label>Município<input name="city" required></label>
+<label>UF<input name="state" required></label><button type="submit">Salvar destino</button></form></details>
+            <button type="button" data-cancel-draft>Cancelar Pedido em montagem</button>
             <p class="catalog-status" data-client-draft-editor-status role="status" aria-live="polite"></p>
             <div class="cart-items" data-client-draft-items></div>
             <div class="cart-totals"><span>Subtotal: <strong data-client-draft-subtotal>R$ 0,00</strong></span><span>Peso total: <strong data-client-draft-weight>0 kg</strong></span></div>
@@ -382,7 +395,7 @@
           <div class="cart-totals"><span>Subtotal: <strong data-client-cart-subtotal>R$ 0,00</strong></span><span>Peso total: <strong data-client-cart-weight>0 kg</strong></span></div>
           <div class="order-options">
             <fieldset class="order-choice">
-              <legend>Destino</legend>
+              <legend>Destino</legend><button type="button" data-use-client-location>Usar minha localização atual</button><p role="status" data-client-location-message></p>
               <label><input type="radio" name="orderDestinationType" value="default" data-client-destination-type checked /> Usar meu endereço padrão</label>
               <label><input type="radio" name="orderDestinationType" value="manual" data-client-destination-type /> Informar outro endereço</label>
             </fieldset>

@@ -1,3 +1,4 @@
+import { evolveClosureSchema } from "./closure-schema.js";
 import { AUTHORIZED_ADJUSTMENT_ENTRY, evolveOrderAdjustmentSchema } from "./order-adjustment-schema.js";
 import { evolveOrderCommercialSchema } from "./order-commercial-schema.js";
 import { CANCELLATION_CLOSED_SQL } from "./cancellation-evidence.js";
@@ -837,3 +838,5 @@ export function seedDevelopmentData() {
         companyId, "Kit demonstrativo", "Segundo item da empresa de exemplo.", 4590, 1.25);
   });
 }
+
+evolveClosureSchema(db);

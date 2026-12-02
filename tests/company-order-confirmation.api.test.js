@@ -144,7 +144,7 @@ test("confirmacao comercial de pedido pela empresa", async (context) => {
     assert.equal(db.prepare("SELECT COUNT(*) AS value FROM deliveries").get().value, 0);
   });
 
-  await context.test("confirma o snapshot atual sem depender da disponibilidade posterior do produto", async () => {
+  await context.test("exige disponibilidade atual antes de confirmar e preserva o snapshot", async () => {
     assert.equal((await request(`/api/client/orders/${ownDraft.id}/submit`, {
       cookie: clientCookie, method: 'POST', body: { version: 2 },
     })).status, 200);
@@ -153,6 +153,12 @@ test("confirmacao comercial de pedido pela empresa", async (context) => {
     })).json()).order;
     const before = { order: storedOrder(ownDraft.id), items: storedItems(ownDraft.id) };
     db.prepare("UPDATE products SET is_available = 0 WHERE id = ?").run(products[0].id);
+
+    const blocked = await confirm(companyCookie, ownDraft.id, detail.version);
+    assert.equal(blocked.status, 409);
+    assert.match((await blocked.json()).error, /indisponível/i);
+    assert.deepEqual({ order: storedOrder(ownDraft.id), items: storedItems(ownDraft.id) }, before);
+    db.prepare("UPDATE products SET is_available = 1 WHERE id = ?").run(products[0].id);
 
     const response = await confirm(companyCookie, ownDraft.id, detail.version);
     assert.equal(response.status, 200);
@@ -193,6 +199,7 @@ test("confirmacao comercial de pedido pela empresa", async (context) => {
   await context.test("repete a confirmacao de forma idempotente", async () => {
     const before = { order: storedOrder(ownDraft.id), items: storedItems(ownDraft.id),
       deliveries: db.prepare("SELECT COUNT(*) AS value FROM deliveries").get().value };
+    db.prepare("UPDATE products SET is_available = 0 WHERE id = ?").run(products[0].id);
     const response = await confirm(companyCookie, ownDraft.id, before.order.version);
     assert.equal(response.status, 200);
     const repeated = (await response.json()).order;
@@ -200,6 +207,7 @@ test("confirmacao comercial de pedido pela empresa", async (context) => {
     assert.equal(repeated.confirmedAt, before.order.confirmedAt);
     assert.deepEqual({ order: storedOrder(ownDraft.id), items: storedItems(ownDraft.id),
       deliveries: db.prepare("SELECT COUNT(*) AS value FROM deliveries").get().value }, before);
+    db.prepare("UPDATE products SET is_available = 1 WHERE id = ?").run(products[0].id);
   });
 
   await context.test("rejeita versao antiga depois de confirmar uma versao mais nova", async () => {

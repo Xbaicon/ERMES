@@ -41,3 +41,21 @@ cotas e atribuições no plano contratado, testar o mapa e o HTTP 403 no computa
 afetado, e testar formulário e confirmação visual em celular físico. A limitação
 de quota em memória por instância na Vercel exige observação antes de exposição
 pública em escala. Esses itens não são considerados aprovados pelo teste simulado.
+
+## Reconciliação em 02/12/2026
+
+As descrições anteriores de DT-001–005 como correções no working tree são
+históricas. A estabilização foi integrada pela PR #42, com revisão reportada
+aprovada e cobertura automatizada. Isso não declara aprovação física de GPS,
+compatibilidade móvel ou provedor cartográfico real.
+
+DT-006 — intermitência observada nos testes de endereço SISTEMA, incluindo HTTP
+409 onde se esperava 200. A causa permanece indeterminada; não se declara resolução
+com base em execução verde. Registrar futuras ocorrências sem repetições para
+mascarar falhas.
+
+MEL-014 permanece pendente de validação física via HTTPS. MEL-015 está descartada
+após o relato de persistência normal do endereço. MEL-016 conserva a proteção
+geográfica enquanto não houver evidência para flexibilização segura. O fluxo
+principal com provedores reais foi relatado pelo desenvolvedor; essa evidência é
+separada dos testes simulados e não comprova todos os endereços residenciais.

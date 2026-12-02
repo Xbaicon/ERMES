@@ -41,6 +41,8 @@ export function isValidCnpj(value) {
 }
 
 export function requireFields(body, fields) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw Object.assign(new Error("Informe um objeto de dados válido."),{statusCode:400});
+  for(const field of fields) if (body[field] !== undefined && (body[field] === null || typeof body[field] === "object" || typeof body[field] === "boolean" || String(body[field]).length > 2000)) throw Object.assign(new Error("Campo inválido ou excessivamente longo."),{statusCode:400});
   const missing = fields.filter((field) => body[field] === undefined || String(body[field]).trim() === "");
   if (missing.length) {
     const error = new Error(`Campos obrigatórios: ${missing.join(", ")}.`);
@@ -50,9 +52,21 @@ export function requireFields(body, fields) {
 }
 
 export function assertPassword(password) {
-  if (String(password || "").length < 8) {
+  if (typeof password !== "string" || password.length < 8 || password.length > 1024 || !password.trim()) {
     const error = new Error("A senha deve possuir pelo menos 8 caracteres.");
     error.statusCode = 400;
     throw error;
   }
+}
+
+export function assertBirthDate(value, now = new Date()) {
+  const invalid = () => { throw Object.assign(new Error("Informe uma data de nascimento válida e não futura."), { statusCode: 400 }); };
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid();
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  if (year < 1 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1
+    || date.getUTCDate() !== day || value > now.toISOString().slice(0, 10)) invalid();
+  return value;
 }

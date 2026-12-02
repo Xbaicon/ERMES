@@ -9,6 +9,7 @@ function element() {
     dataset: {}, attributes: new Map(),
     addEventListener(type, listener) { listeners.set(type, listener); },
     setAttribute(name, value) { this.attributes.set(name, value); },
+    replaceChildren() { this.innerHTML = ""; this.textContent = ""; },
     focus() {},
     listener(type) { return listeners.get(type); },
   };
@@ -51,6 +52,46 @@ test("editor altera quantidades, remove e adiciona produtos calculando a prévia
   assert.equal(restored.unitWeightKg, 0.5);
   editor.remove(10);
   assert.deepEqual(editor.payload(), { items: [{ productId: 20, quantity: 2 }] });
+});
+
+test("histórico cancelado aparece separado e sem ações de edição", async () => {
+  const selectors = [
+    "[data-client-drafts-list]", "[data-client-drafts-status]", "[data-client-drafts-reload]",
+    "[data-client-draft-detail]", "[data-client-draft-title]", "[data-client-draft-company]",
+    "[data-client-draft-address]", "[data-client-draft-recipient]", "[data-client-draft-items]",
+    "[data-client-draft-subtotal]", "[data-client-draft-weight]", "[data-client-draft-editor-status]",
+    "[data-client-draft-message]", "[data-client-draft-products]", "[data-client-draft-products-status]",
+    "[data-client-draft-save]", "[data-client-draft-submit]", "[data-cancelled-drafts-list]",
+    "[data-cancelled-drafts-status]", "[data-cancelled-draft-detail]",
+  ];
+  const elements = new Map(selectors.map((selector) => [selector, element()]));
+  const originalDocument = globalThis.document;
+  globalThis.document = { querySelector: (selector) => elements.get(selector) };
+  try {
+    await setupClientDrafts({
+      api: async (path) => {
+        if (path === "/api/client/orders/drafts") return { drafts: [] };
+        if (path === "/api/client/orders/cancelled") return { orders: [{
+          id: 17, companyName: "Empresa A", cancelledAt: "2026-12-02 12:00:00",
+        }] };
+        if (path === "/api/client/orders/cancelled/17") return { order: {
+          ...order, id: 17, status: "cancelled", officialStatus: "CANCELADO",
+          readOnly: true, cancellation: { cancelledAt: "2026-12-02 12:00:00", version: 1 },
+        } };
+        throw new Error(`Chamada inesperada: ${path}`);
+      },
+      money: (value) => String(value), escapeHtml: (value) => String(value),
+      showMessage: () => {},
+    });
+    const list = elements.get("[data-cancelled-drafts-list]");
+    const detail = elements.get("[data-cancelled-draft-detail]");
+    assert.match(list.innerHTML, /Pedido #17.*CANCELADO/);
+    assert.equal(elements.get("[data-client-drafts-list]").innerHTML, "");
+    await list.listener("click")({ target: { closest: () => ({ dataset: { cancelledDraftId: "17" } }) } });
+    assert.match(detail.innerHTML, /Pedido #17.*CANCELADO/);
+    assert.match(detail.innerHTML, /Somente leitura/);
+    assert.doesNotMatch(detail.innerHTML, /<button|<form/i);
+  } finally { globalThis.document = originalDocument; }
 });
 
 test("editor rejeita quantidades inseguras sem perder a versão visual", () => {

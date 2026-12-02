@@ -677,3 +677,31 @@ e cache de até 256 CEPs por cinco minutos. O limitador elimina janelas expirada
 na próxima consulta e limita a tabela compartilhada a 5.000 identidades/janelas.
 O limite concorrente compartilhado é seis. Em proxy, visitantes podem compartilhar
 a identidade. Reavaliar os limites entre instâncias antes do deploy na Vercel.
+
+## Encerramento funcional — implementação para revisão
+
+`closure-schema.js` evolui SQLite sob BEGIN IMMEDIATE, adiciona `archived_at`
+sem preencher registros legados e instala evidências de cancelamento em montagem,
+chat por evento de atribuição e auditoria de edição de produtos. Bootstrap repetido
+preserva registros. Gatilhos impedem mutação de mensagens/cancelamentos e efeitos
+financeiros, submissão ou Entrega após cancelamento em montagem.
+
+A condição terminal de montagem usa evidência própria, evitando uma reconstrução
+global do CHECK histórico de orders.status. Consumidores de montagem devem
+consultar `draft_cancellations`. A API publica CANCELADO explicitamente.
+
+O chat operacional usa HTTP/polling e é montado dentro do detalhe da Entrega.
+Troca de seleção e logout descartam callbacks da instância anterior. A atribuição
+é identificada pelo evento de aceite, não apenas pelo motoboy, inclusive em novo
+aceite pelo mesmo usuário. Histórico comercial permanece independente.
+
+Localização pontual do cliente apenas sugere endereço, mediante ação explícita e
+permissão. Não persiste coordenadas como autoridade financeira; o candidato
+confirmado e a cotação seguem os mecanismos existentes. Respostas obsoletas são
+descartadas. Não há rastreamento contínuo do cliente.
+
+MEL-016: sem evidência reproduzível suficiente de um conjunto de critérios mais
+permissivo e seguro, preservam-se os limites geográficos e de ranking existentes.
+CEP/número/bairro ausentes devem ser avaliados no diagnóstico junto à evidência
+espacial; não se declara validação universal de endereços residenciais. A sugestão
+reversa do cliente não constitui flexibilização da confirmação autoritativa.

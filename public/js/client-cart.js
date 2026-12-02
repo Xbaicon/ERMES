@@ -136,6 +136,24 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     `${value.city} - ${value.state}`,
     `CEP ${value.postalCode}`,
   ].filter(Boolean).join(" • ");
+  let locationRevision=0;
+  const locationStatus=document.querySelector("[data-client-location-message]");
+  [...addressFields,...destinationTypes].forEach(input=>input.addEventListener("input",()=>{locationRevision++;}));
+  document.addEventListener("ermes:logout",()=>{locationRevision++;});
+  document.querySelector("[data-use-client-location]")?.addEventListener("click",async () => {
+    const revision=++locationRevision;
+    if(!window.isSecureContext || !navigator.geolocation){locationStatus.textContent="A localização exige HTTPS e suporte do navegador. Use o endereço padrão ou preencha manualmente.";return;}
+    locationStatus.textContent="Aguardando sua permissão para localizar o endereço…";
+    try {
+      const position=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{timeout:15000,maximumAge:0}));
+      if(revision!==locationRevision || sessionEnded)return;
+      const {address}=await api("/api/client/location-address",{method:"POST",body:JSON.stringify({latitude:position.coords.latitude,longitude:position.coords.longitude})});
+      if(revision!==locationRevision || sessionEnded)return;
+      const manual=destinationTypes.find(input=>input.value==="manual");manual.checked=true;manual.dispatchEvent(new Event("change",{bubbles:true}));
+      for(const input of addressFields){input.value=address[input.dataset.orderAddressField]||"";input.dispatchEvent(new Event("input",{bubbles:true}));}
+      locationStatus.textContent="Confira e complete o endereço. A localização definitiva e o frete serão confirmados no Pedido.";
+    }catch(error){if(revision===locationRevision && !sessionEnded)locationStatus.textContent="Não foi possível obter o endereço. Use o endereço padrão ou preencha manualmente.";}
+  });
   const selectedValue = (inputs) => inputs.find(({ checked }) => checked)?.value;
   const manualAddressValue = () => Object.fromEntries(addressFields.map((input) => [
     input.dataset.orderAddressField, input.value,

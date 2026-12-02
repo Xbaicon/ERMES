@@ -1,3 +1,4 @@
+import { mountDeliveryChat } from "./delivery-chat.js";
 import { deliveryStatusLabel, formatDateTime, operationalEventLabel, vehicleLabel } from "./presentation.js";
 import { mountDeliveryTracking } from "./delivery-tracking-view.js";
 
@@ -258,7 +259,9 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
     const button = event.target.closest("[data-history-id]");
     if (button) { selectedHistoryId = Number(button.dataset.historyId); renderOperationalHistory(); }
   });
+  let disposeOperationalChat;
   const renderDetail = (accepted = false) => {
+    disposeOperationalChat?.();
     if (card) card.hidden = !selected;
     if (currentEmpty) {
       currentEmpty.hidden = Boolean(selected);
@@ -293,6 +296,10 @@ export async function setupDeliveryPanel({ role, user, api, escapeHtml, showMess
       ${selected.status === "awaiting_revalidation" ? '<p class="form-copy">Retorno recebido. A empresa precisa verificar a viabilidade e autorizar a liberação.</p>' : ""}
       <h4>Histórico</h4>
       <ol class="delivery-events">${events.map((item) => `<li><strong>${escapeHtml(operationalEventLabel(item.eventType))}</strong><small>${escapeHtml(formatDateTime(item.occurredAt))}</small></li>`).join("")}</ol>`;
+    if (["client","courier"].includes(role) && typeof document.createElement === "function") {
+      const chatContainer=document.createElement("div"); detail.append(chatContainer);
+      disposeOperationalChat=mountDeliveryChat(chatContainer,{api,role,deliveryId:selected.id,escapeHtml});
+    }
     if (pendingOperations.has(selected.id)) {
       detail.querySelectorAll("[data-delivery-action]").forEach((button) => { button.disabled = true; });
     }

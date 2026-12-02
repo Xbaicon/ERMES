@@ -62,9 +62,27 @@ import { createLocationChooser } from "./freight-location.js";
     list.innerHTML = products.length ? products.map((product) => `
       <article class="list-item">
         <div><strong>${escapeHtml(product.name)}</strong><small>${money(product.priceCents)} · ${product.unitWeightKg} kg</small></div>
-        ${canAdminister ? `<button class="status-pill ${product.isAvailable ? "active" : ""}" data-product-id="${product.id}" data-product-available="${product.isAvailable}">${product.isAvailable ? "Disponível" : "Indisponível"}</button>`
+        ${canAdminister ? `<button class="status-pill ${product.isAvailable ? "active" : ""}" data-product-id="${product.id}" ${product.archivedAt ? "disabled" : ""} data-product-available="${product.isAvailable}">${product.archivedAt ? "Arquivado" : product.isAvailable ? "Disponível" : "Indisponível"}</button>`
     : `<span class="status-pill ${product.isAvailable ? "active" : ""}">${product.isAvailable ? "Disponível" : "Indisponível"}</span>`}
+        ${canAdminister && !product.archivedAt ? `<details><summary>Editar produto</summary><form data-edit-product="${product.id}" class="form">
+          <label>Nome<input name="name" value="${escapeHtml(product.name)}" required maxlength="200"></label>
+          <label>Descrição<textarea name="description" maxlength="2000">${escapeHtml(product.description || "")}</textarea></label>
+          <label>Preço em centavos<input name="priceCents" type="number" min="0" step="1" value="${product.priceCents}" required></label>
+          <label>Peso (kg)<input name="unitWeightKg" type="number" min="0.000001" step="any" value="${product.unitWeightKg}" required></label>
+          <button type="submit">Salvar produto</button><button type="button" data-archive-product="${product.id}">Arquivar</button>
+          <p role="status" data-product-feedback></p></form></details>` : ""}
       </article>`).join("") : '<p class="empty-copy">Nenhum produto cadastrado.</p>';
+    list.querySelectorAll("[data-edit-product]").forEach(form => form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const body=Object.fromEntries(new FormData(form)); body.priceCents=Number(body.priceCents); body.unitWeightKg=Number(body.unitWeightKg);
+      try { await api(`/api/company/products/${form.dataset.editProduct}`,{method:"PATCH",body:JSON.stringify(body)}); await loadProducts(canAdminister); }
+      catch(error) { form.querySelector("[data-product-feedback]").textContent=error.message; }
+    }));
+    list.querySelectorAll("[data-archive-product]").forEach(button => button.addEventListener("click",async () => {
+      if (!window.confirm("Arquivar este produto? Ele deixará de estar disponível para novos Pedidos.")) return;
+      try { await api(`/api/company/products/${button.dataset.archiveProduct}`,{method:"PATCH",body:JSON.stringify({archived:true})}); await loadProducts(canAdminister); }
+      catch(error) { button.closest("form").querySelector("[data-product-feedback]").textContent=error.message; }
+    }));
     list.querySelectorAll("[data-product-id]").forEach((button) => button.addEventListener("click", async () => {
       await api(`/api/company/products/${button.dataset.productId}`, { method: "PATCH", body: JSON.stringify({ isAvailable: button.dataset.productAvailable !== "true" }) });
       await loadProducts(canAdminister);
@@ -75,7 +93,17 @@ import { createLocationChooser } from "./freight-location.js";
     const list = document.querySelector("[data-couriers-list]");
     const { couriers } = await api("/api/company/couriers");
     list.innerHTML = couriers.length ? couriers.map((courier) => `
-      <article class="list-item"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(vehicleLabel(courier.vehicleType))} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span></article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
+      <article class="list-item"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(vehicleLabel(courier.vehicleType))} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span>
+      <details><summary>Atualizar veículo para motocicleta</summary><form data-courier-vehicle="${courier.id}" class="form">
+      <label>Identificação<input name="vehicleIdentifier" maxlength="100" value="${escapeHtml(courier.vehicleIdentifier||"")}"></label>
+      <label>Placa<input name="plate" maxlength="100" value="${escapeHtml(courier.plate||"")}"></label>
+      <label>CNH<input name="cnh" maxlength="100" value="${escapeHtml(courier.cnh||"")}"></label>
+      <button>Salvar como motocicleta</button><p role="status"></p></form></details></article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
+    list.querySelectorAll("[data-courier-vehicle]").forEach(form=>form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      try{await api(`/api/company/couriers/${form.dataset.courierVehicle}/vehicle`,{method:"PATCH",body:JSON.stringify({...Object.fromEntries(new FormData(form)),vehicleType:"motorcycle"})});await loadCouriers();}
+      catch(error){form.querySelector('[role="status"]').textContent=error.message;}
+    }));
   }
 
   async function loadFreightConfig() {

@@ -1,3 +1,4 @@
+import { bindPostalLookup } from "./postal-lookup.js";
 import { orderStatusLabel } from "./presentation.js";
 import { createLocationChooser } from "./freight-location.js";
 const WEIGHT_LIMIT_KG = 12;
@@ -129,6 +130,48 @@ export function createDraftSaver(editor, api) {
 
 export async function setupClientDrafts({ api, money, escapeHtml, showMessage }) {
   const list = document.querySelector("[data-client-drafts-list]");
+  const cancelledList = document.querySelector("[data-cancelled-drafts-list]");
+  const cancelledStatus = document.querySelector("[data-cancelled-drafts-status]");
+  const cancelledDetail = document.querySelector("[data-cancelled-draft-detail]");
+  let cancelledSelection = 0;
+  let cancelledListVersion = 0;
+  async function loadCancelledDrafts() {
+    if (!cancelledList) return;
+    const version = ++cancelledListVersion;
+    try {
+      const { orders } = await api("/api/client/orders/cancelled");
+      if (version !== cancelledListVersion) return;
+      cancelledList.innerHTML = orders.map((order) => `<button type="button"
+        data-cancelled-draft-id="${order.id}" class="catalog-company-button">
+        Pedido #${order.id} · ${escapeHtml(order.companyName)} · CANCELADO
+        <small>Cancelado em ${escapeHtml(order.cancelledAt)}</small></button>`).join("");
+      cancelledStatus.textContent = orders.length ? `${orders.length} Pedido(s) cancelado(s).` : "Nenhum Pedido cancelado.";
+    } catch (error) {
+      if (version !== cancelledListVersion) return;
+      cancelledList.replaceChildren();
+      cancelledStatus.textContent = error.message;
+    }
+  }
+  cancelledList?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-cancelled-draft-id]");
+    if (!button) return;
+    const version = ++cancelledSelection;
+    cancelledDetail.hidden = false;
+    cancelledDetail.textContent = "Carregando histórico do Pedido…";
+    try {
+      const { order } = await api(`/api/client/orders/cancelled/${button.dataset.cancelledDraftId}`);
+      if (version !== cancelledSelection) return;
+      cancelledDetail.innerHTML = `<h4>Pedido #${order.id} · CANCELADO</h4>
+        <p>Empresa: ${escapeHtml(order.company.name)}</p>
+        <p>Cancelamento: ${escapeHtml(order.cancellation.cancelledAt)} · versão ${order.cancellation.version}</p>
+        <p>Destino: ${escapeHtml(formatAddress(order.destinationSnapshot))}</p>
+        <p>Destinatário: ${escapeHtml(order.recipientSnapshot.name)}</p>
+        <ul>${order.items.map((item) => `<li>${escapeHtml(item.name)} · ${item.quantity} × ${money(item.unitPriceCents)}</li>`).join("")}</ul>
+        <p>Total dos produtos: ${money(order.itemsTotalCents)}. Somente leitura.</p>`;
+    } catch (error) {
+      if (version === cancelledSelection) cancelledDetail.textContent = error.message;
+    }
+  });
   const listStatus = document.querySelector("[data-client-drafts-status]");
   const reloadButton = document.querySelector("[data-client-drafts-reload]");
   const detail = document.querySelector("[data-client-draft-detail]");
@@ -186,6 +229,10 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
   const selectedId = () => editor?.id || null;
   const busy = () => listLoading || detailLoading || saver?.pending;
   document.addEventListener?.("ermes:logout", () => {
+    cancelledSelection++;
+    cancelledListVersion++;
+    cancelledList?.replaceChildren();
+    if (cancelledDetail) { cancelledDetail.replaceChildren(); cancelledDetail.hidden = true; }
     locationChooser.clear();
     editor = null;
     detail.hidden = true;
@@ -219,6 +266,13 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     title.textContent = `Pedido #${editor.id} · ${orderStatusLabel(editor.officialStatus)}`;
     company.textContent = editor.company.name;
     address.textContent = formatAddress(editor.destinationSnapshot);
+    const destinationForm = document.querySelector("[data-draft-destination-form]");
+    if (destinationForm) {
+      destinationForm.hidden = !editor.editable || editor.officialStatus !== "EM_MONTAGEM";
+      const cancelButton=document.querySelector("[data-cancel-draft]");
+      if(cancelButton) cancelButton.hidden=destinationForm.hidden;
+      for (const [key,value] of Object.entries(editor.destinationSnapshot)) if (destinationForm.elements[key]) destinationForm.elements[key].value=value;
+    }
     recipient.textContent = editor.recipientSnapshot.type === "self"
       ? `Você (${editor.recipientSnapshot.name})`
       : `Outra pessoa: ${editor.recipientSnapshot.name}`;
@@ -332,6 +386,26 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     }
   }
 
+  const destinationForm = document.querySelector("[data-draft-destination-form]");
+  if (destinationForm) {
+    bindPostalLookup(destinationForm,{api});
+    destinationForm.addEventListener("submit",async event => {
+      event.preventDefault();
+      if (!editor || busy() || editor.dirty) { showMessage(message,"Salve os itens antes de alterar o destino."); return; }
+      const id=editor.id;
+      try { await api(`/api/client/orders/${id}/destination`,{method:"POST",body:JSON.stringify({version:editor.version,address:Object.fromEntries(new FormData(destinationForm))})});
+        if(editor?.id !== id) return;
+        await loadDraft(id); showMessage(message,"Destino atualizado. Localize e calcule novamente o frete.","success");
+      } catch(error) { if(editor?.id===id) showMessage(message,error.message); }
+    });
+  }
+  document.querySelector("[data-cancel-draft]")?.addEventListener("click",async () => {
+    if (!editor || busy() || !window.confirm("Cancelar este Pedido em montagem?")) return;
+    const id=editor.id;
+    try { await api(`/api/client/orders/${id}/cancel-draft`,{method:"POST",body:JSON.stringify({version:editor.version,confirm:true})});
+      if(editor?.id===id){editor=null; detail.hidden=true; locationChooser.clear();} await loadDrafts(); await loadCancelledDrafts();
+    } catch(error) { if(editor?.id===id) showMessage(message,error.message); }
+  });
   list.addEventListener("click", (event) => {
     const button = event.target.closest("[data-client-draft-id]");
     if (button) loadDraft(Number(button.dataset.clientDraftId));
@@ -379,7 +453,7 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
       const order = await operation;
       updateDraftSummary(order);
       renderEditor();
-      showMessage(message, `Pedido #${order.id} atualizado. ${order.officialStatus === 'EM_MONTAGEM' ? 'Envie a versão atual para confirmação.' : ''}`, "success");
+      showMessage(message, `Pedido #${order.id} atualizado. ${order.officialStatus === 'EM_MONTAGEM' ? (order.freightTotalCents == null ? 'Localize o destino e calcule o frete antes de enviar.' : 'Envie a versão atual para confirmação.') : ''}`, "success");
     } catch (error) {
       if (error.status === 409 && /n\u00e3o est\u00e1 mais em estado draft/i.test(error.message)) {
         const orderId = editor.id;
@@ -422,4 +496,5 @@ export async function setupClientDrafts({ api, money, escapeHtml, showMessage })
     finally { detailLoading = false; renderEditor(); }
   });
   await loadDrafts();
+  await loadCancelledDrafts();
 }
