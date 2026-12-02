@@ -42,3 +42,11 @@ Pagamento como conceito, estados financeiros, reembolsos, distribuição finance
 ## Aplicação nos documentos operacionais
 
 `AGENTS.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_STATUS.md` e `API.md` devem referenciar esta correção ao descrever limites, pendências e contratos técnicos. Eles não devem reintroduzir geocodificação, rotas reais ou rastreamento geográfico como dependências obrigatórias.
+
+## Decisão posterior sobre a fonte operacional
+
+O incremento `feat/frete-operacional`, autorizado após a integração da Baseline
+0.3 e do refinamento visual, escolhe expressamente ViaCEP para apoio cadastral e
+Geoapify Geocoding/Routing para coordenadas, distância e tempo. Essa autorização
+resolve a pendência acima para novos Pedidos; não reinterpreta retroativamente
+os requisitos históricos da Baseline 0.1 nem cria valores para Pedidos legados.

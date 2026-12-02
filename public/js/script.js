@@ -214,6 +214,7 @@
 
   function setupCompanyRegistration() {
     const form = document.getElementById("company-register-form");
+    import("./postal-lookup.js").then(({ bindPostalLookup }) => bindPostalLookup(form, { api }));
     const message = document.querySelector("[data-form-message]");
     form?.addEventListener("submit", async (event) => {
       event.preventDefault();

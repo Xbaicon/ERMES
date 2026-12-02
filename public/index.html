@@ -11,7 +11,10 @@
     <title>ERMES Delivery</title>
     <link rel="icon" type="image/png" href="assets/images/ermes-logo.png" />
     <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <script src="js/script.js" defer></script>
+    <script src="vendor/leaflet/leaflet.js" defer></script>
+    <script type="module" src="js/freight-simulator.js"></script>
   </head>
   <body data-page="home">
     <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
@@ -61,6 +64,32 @@
               <span class="status-dot"></span>
               <div><strong>Entrega acompanhada</strong><small>Acompanhe cada etapa da entrega</small></div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="simulador-frete">
+        <div class="container">
+          <div class="dashboard-card freight-simulator">
+            <p class="eyebrow">ERMES · SIMULADOR DE FRETE</p>
+            <h2>Quanto custa sua entrega?</h2>
+            <p class="form-copy">Descubra o valor estimado antes de realizar seu pedido.</p>
+            <form data-freight-simulator-form class="form">
+              <div class="form-field"><label for="sim-company">Empresa de origem</label><select id="sim-company" name="companyId" required></select></div>
+              <div class="form-grid"><div class="form-field"><label for="sim-postal">CEP de destino</label><input id="sim-postal" name="postalCode" placeholder="00000-000" inputmode="numeric" required /></div>
+              <div class="form-field"><label for="sim-street">Logradouro</label><input id="sim-street" name="street" placeholder="Rua ou avenida" required /></div></div>
+              <div class="form-grid"><div class="form-field"><label for="sim-neighborhood">Bairro</label><input id="sim-neighborhood" name="neighborhood" required /></div>
+              <div class="form-field"><label for="sim-city">Município</label><input id="sim-city" name="city" required /></div>
+              <div class="form-field"><label for="sim-state">UF</label><input id="sim-state" name="state" maxlength="2" required /></div></div>
+              <div class="form-grid"><div class="form-field"><label for="sim-number">Número</label><input id="sim-number" name="number" required /></div>
+              <div class="form-field"><label for="sim-complement">Complemento</label><input id="sim-complement" name="complement" /></div>
+              <div class="form-field"><label for="sim-weight">Peso total (kg)</label><input id="sim-weight" name="weightKg" type="number" min="0.001" max="12" step="any" value="2" required /></div></div>
+              <p class="form-copy">Peso máximo permitido: 12 kg.</p>
+              <button class="button button-dark" type="submit">Calcular frete</button>
+            </form>
+            <div data-sim-locations></div>
+            <p data-sim-result role="status" aria-live="polite"></p>
+            <p class="form-copy">Estimativa de frete sujeita à confirmação do Pedido. Endereços são consultados no ViaCEP e Geoapify. Powered by Geoapify.</p>
           </div>
         </div>
       </section>

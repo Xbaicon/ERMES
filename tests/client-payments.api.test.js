@@ -51,6 +51,8 @@ test("pagamento simulado de pedido confirmado pelo cliente", async (context) => 
     });
     assert.equal(response.status, 201);
     const order = (await response.json()).order;
+    // Fixture legado: estes cenários exercitam pagamento sem fonte operacional de frete.
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(order.id);
     assert.equal((await request(`/api/client/orders/${order.id}/submit`, {
       cookie, method: "POST", body: { version: 1 },
     })).status, 200);

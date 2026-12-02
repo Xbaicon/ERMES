@@ -9,6 +9,7 @@ export async function setupCompanyDrafts({ api, money, escapeHtml, showMessage }
   const items = document.querySelector("[data-company-draft-items]");
   const subtotal = document.querySelector("[data-company-draft-subtotal]");
   const weight = document.querySelector("[data-company-draft-weight]");
+  const freight = document.querySelector("[data-company-draft-freight]");
   const message = document.querySelector("[data-company-draft-message]");
   const confirmButton = document.querySelector("[data-company-draft-confirm]");
   const rejectButton = document.querySelector("[data-company-draft-reject]");
@@ -67,6 +68,8 @@ export async function setupCompanyDrafts({ api, money, escapeHtml, showMessage }
       </div>`).join("");
     subtotal.textContent = money(order.itemsTotalCents);
     weight.textContent = `${order.weightKg.toLocaleString("pt-BR", { maximumFractionDigits: 6 })} kg`;
+    if (freight) freight.textContent = order.freightTotalCents == null ? "Frete: ainda não calculado."
+      : `Frete: ${money(order.freightTotalCents)} · Total: ${money(order.itemsTotalCents + order.freightTotalCents)}.`;
     renderConfirmation();
   }
 

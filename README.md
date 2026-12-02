@@ -1,10 +1,8 @@
-# ERMES — Baseline 0.3 em estabilização
+# ERMES — Baseline 0.3 integrada e evolução funcional
 
-A **Baseline 0.2** foi concluída. Os dois incrementos funcionais da **Baseline
-0.3** (backend e frontend de rastreamento geográfico) estão integrados. A 0.3
-ainda passa por estabilização e validação independente; sua aprovação final
-não foi declarada. SQLite permanece em uso. A migração para MySQL é uma etapa
-técnica posterior.
+A **Baseline 0.2** foi concluída. Os incrementos funcionais e a estabilização da
+**Baseline 0.3** foram integrados. A validação física do GPS, dos navegadores móveis
+e do provedor cartográfico real permanece pendente. SQLite permanece em uso.
 
 O objetivo deste repositório é oferecer uma base segura para a equipe continuar o desenvolvimento com o Codex sem transformar especificações ainda não implementadas ou pendências de negócio em decisões automáticas.
 
@@ -15,6 +13,28 @@ O objetivo deste repositório é oferecer uma base segura para a equipe continua
 - Extensão do Codex opcional para desenvolvimento em equipe.
 
 O projeto não possui dependências externas. Não é necessário executar `npm install`.
+
+## Frete operacional (incremento posterior às baselines)
+
+Configure `GEOAPIFY_API_KEY` **somente no ambiente do servidor**. Exemplo local:
+
+```bash
+export GEOAPIFY_API_KEY="<chave configurada localmente>"
+export ERMES_DB_PATH="/caminho/isolado/ermes.sqlite"
+npm start
+```
+
+Na Vercel, configure a mesma variável como segredo no ambiente do servidor.
+Não inclua a chave em arquivos versionados, URLs do navegador ou capturas de tela.
+Sem a chave, a aplicação inicia e os fluxos independentes continuam disponíveis;
+novos Pedidos não podem concluir a confirmação comercial sem cotação confiável.
+Empresas antigas precisam confirmar a localização do estabelecimento no painel
+do RESPONSAVEL antes de aparecer no simulador. O formulário permite consultar o
+ViaCEP e também preencher manualmente o endereço.
+
+A suíte `npm test` usa respostas simuladas e não consome créditos. Validação com
+Geoapify/ViaCEP reais, cotas, CEPs de teste públicos e mapa em dispositivos físicos
+deve ser executada separadamente pela equipe, sem expor dados pessoais.
 
 ## Executar
 

@@ -173,6 +173,7 @@ test("perfis empresariais, isolamento e auditoria transacional", async (context)
       body: { companyId: companyA, items: [{ productId, quantity: 1 }] } });
     assert.equal(draft.status, 201);
     const order = (await draft.json()).order;
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(order.id);
     assert.equal((await request(`/api/client/orders/${order.id}/submit`, { cookie: client.cookie,
       method: 'POST', body: { version: 1 } })).status, 200);
     assert.equal((await request("/api/company/orders/drafts", { cookie: attendant.cookie })).status, 200);
@@ -212,6 +213,7 @@ test("perfis empresariais, isolamento e auditoria transacional", async (context)
       body: { companyId: companyA, items: [{ productId, quantity: 1 }] } });
     assert.equal(draft.status, 201);
     const orderId = (await draft.json()).order.id;
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(orderId);
     assert.equal((await request(`/api/client/orders/${orderId}/submit`, { cookie: client.cookie,
       method: 'POST', body: { version: 1 } })).status, 200);
     assert.equal((await request(`/api/company/orders/${orderId}/confirm`, { cookie: attendant.cookie,

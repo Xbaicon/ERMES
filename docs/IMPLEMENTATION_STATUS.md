@@ -289,3 +289,35 @@ permanece pendente.
 - Bootstrap novo/existente/repetido não infere responsabilidade, ciclos, refunds
   ou bloqueios. CLIENTE, impedimento externo, cancelamentos, ausência/recusa,
   `confirmation_failed`, conclusão normal e ledger append-only permanecem cobertos.
+
+## Incremento posterior: frete operacional e FRONT-01 (aguardando revisão independente)
+
+A decisão explícita posterior à Baseline 0.3 selecionou ViaCEP (preenchimento
+cadastral), Geoapify Geocoding (localização confirmável) e Geoapify Routing
+(motocicleta, distância e tempo). O backend calcula a tarifa efetiva da empresa
+com peso dos snapshots, preserva a cotação em `route_snapshot_json` e
+`freight_total_cents` e exige ciência do cliente antes da confirmação comercial.
+Clientes e empresas veem frete e total; o simulador público FRONT-01 estima sem
+Pedido ou lançamento. O painel do RESPONSAVEL permite cadastrar,
+editar e confirmar a origem. O mapa do frete usa a configuração da Baseline 0.3
+e bloqueia confirmação sem mapa-base visível. Origem, destino e simulador
+aceitam ajuste manual quando há evidência de logradouro e região na consulta
+e na geocodificação reversa. A listagem pública usa comparação canônica dos
+endereços cadastrados e confirmados.
+
+As correções direcionadas R2 bloqueiam numeração contraditória na reversa,
+limitam o ajuste à referência geográfica validada no servidor e reconhecem as
+27 UFs por sigla e nome. A tentativa visual é invalidada quando sua conferência
+muda durante a consulta. Os critérios e limites estão em `docs/API.md`.
+A validação prática continua pendente.
+
+Ajustes comerciais pré-coleta com rota histórica recalculam frete usando o peso
+proposto e lançam diferenças de produtos e frete separadamente. Pedidos já
+confirmados sem frete permanecem legados com `NULL`; não há preenchimento
+retroativo. Ajustes legados com frete conhecido, mas sem rota/tarifa autoritativa,
+continuam bloqueando mudança de peso para reconciliação explícita.
+
+A implementação está em revisão; os testes usam respostas simuladas. Ainda são
+necessários teste real da chave configurada pela equipe, aferição de endereços
+ambíguos, cotas e provedor no computador afetado, navegador móvel e validação
+física. A aprovação final de MEL-005 e FRONT-01 não foi antecipada por esta nota.

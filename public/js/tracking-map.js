@@ -20,7 +20,7 @@ export function configuredTiles(document) {
     inspectResponses: false };
 }
 
-function inspectableTileLayer(layer, fetchTile, objectUrls) {
+export function inspectableTileLayer(layer, fetchTile, objectUrls) {
   const inFlight = new WeakMap();
   const blobUrls = new WeakMap();
   layer.createTile = (coords, done) => {
@@ -96,6 +96,12 @@ export function trackingDisplayReference({ activePeriodId, activePeriodPosition,
   return { position: latestPosition, fromActivePeriod: false };
 }
 
+export function createBaseTileLayer(leaflet, tiles, fetchTile = globalThis.fetch, objectUrls = globalThis.URL) {
+  const layer = leaflet.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: tiles.maxZoom,
+    referrerPolicy: "strict-origin-when-cross-origin" });
+  return tiles.inspectResponses ? inspectableTileLayer(layer, fetchTile, objectUrls) : layer;
+}
+
 export function createTrackingMap({ element, setMessage, leaflet, tiles = defaultTiles,
   fetchTile = globalThis.fetch, objectUrls = globalThis.URL, Observer = globalThis.ResizeObserver }) {
   const failedTiles = new Set();
@@ -160,10 +166,7 @@ export function createTrackingMap({ element, setMessage, leaflet, tiles = defaul
           }
           layers = leaflet.layerGroup().addTo(map);
           if (tiles.url) {
-            const layer = leaflet.tileLayer(tiles.url, { attribution: tiles.attribution, maxZoom: tiles.maxZoom,
-              // Only map tiles need an origin Referer; other requests retain the server policy.
-              referrerPolicy: "strict-origin-when-cross-origin" });
-            if (tiles.inspectResponses) inspectableTileLayer(layer, fetchTile, objectUrls);
+            const layer = createBaseTileLayer(leaflet, tiles, fetchTile, objectUrls);
             const updateNotice = () => setMessage(failedTiles.size
               ? "Mapa base indisponível ou incompleto. As posições registradas continuam visíveis." : "");
             layer.on("tileerror", ({ tile }) => { failedTiles.add(tile); updateNotice(); })

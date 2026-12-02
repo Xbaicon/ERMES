@@ -142,14 +142,41 @@ function assertFinancialRule(db) {
   } finally { db.exec("ROLLBACK"); }
 }
 
-test("quatro conexões inicializam simultaneamente um banco novo", { timeout: 30000 }, async () => {
-  const directory = mkdtempSync(join(tmpdir(), "ermes-startup-new-"));
+test("quatro conexões inicializam trinta bancos novos e isolados", { timeout: 180000 }, async () => {
+  for (let run = 1; run <= 30; run++) {
+    const directory = mkdtempSync(join(tmpdir(), "ermes-startup-new-"));
+    try {
+      const path = join(directory, "new.sqlite");
+      await initialize(path, 4);
+      const db = inspect(path);
+      try {
+        assertInitialized(db);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM financial_entries").get().n, 0);
+        assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+      } finally { db.close(); }
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  }
+});
+
+test("migração concorrente adiciona snapshot ausente e preserva registros", { timeout: 30000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ermes-startup-missing-name-"));
   try {
-    const path = join(directory, "new.sqlite");
+    const path = join(directory, "legacy.sqlite");
+    await initialize(path, 1);
+    const before = inspect(path);
+    try {
+      seed(before);
+      before.exec("ALTER TABLE order_items DROP COLUMN name_snapshot");
+    } finally { before.close(); }
     await initialize(path, 4);
-    const db = inspect(path);
-    try { assertInitialized(db); assert.equal(db.prepare("SELECT COUNT(*) AS n FROM financial_entries").get().n, 0); }
-    finally { db.close(); }
+    const after = inspect(path);
+    try {
+      assertInitialized(after);
+      assert.equal(after.prepare("SELECT quantity, unit_price_cents, name_snapshot FROM order_items").get().quantity, 1);
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_check").all(), []);
+      assert.equal(after.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    } finally { after.close(); }
+    await initialize(path, 4);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -351,7 +378,9 @@ test("bootstrap completo migra ocorrências legadas, reverte falha e repete sem 
           const expected = table === "users" ? rows.map((row) => Object.assign(Object.create(null),
             row, { company_profile: row.role === "company" ? "RESPONSAVEL" : null }))
             : table === "order_items" ? rows.map((row) => Object.assign(Object.create(null),
-              row, { name_snapshot: null })) : rows;
+              row, { name_snapshot: null }))
+              : table === "orders" ? rows.map((row) => Object.assign(Object.create(null), row,
+                { freight_quote_required: 0, freight_quote_generation: 0 })) : rows;
           assert.deepEqual(db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(), expected);
         }
         assert.equal(db.prepare('SELECT COUNT(*) n FROM financial_entries').get().n, 0);

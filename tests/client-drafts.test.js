@@ -23,6 +23,7 @@ const order = {
     unitPriceCents: 1990, unitWeightKg: 0.5,
   }],
   itemsTotalCents: 3980,
+  freightTotalCents: 0,
   weightKg: 1,
   destinationSnapshot: {
     postalCode: "01001000", state: "SP", city: "São Paulo", neighborhood: "Sé",

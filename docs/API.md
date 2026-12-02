@@ -875,6 +875,10 @@ estruturado em `systemAddressResolutions`.
 
 ## Observação sobre frete
 
+> Registro histórico: o texto desta seção descreve a fase anterior à decisão
+> posterior `feat/frete-operacional`, que autorizou explicitamente ViaCEP e
+> Geoapify. O contrato operacional atual é descrito ao final deste documento.
+
 Total arredondado acima do intervalo de centavos inteiros seguros é rejeitado
 antes da conversão para `Number`; a cotação retorna `400`, sem persistência ou
 lançamento financeiro. O texto `note` informa que a fonte operacional de
@@ -1258,3 +1262,126 @@ legado não pode ser reconstruído retroativamente; o snapshot antigo não é
 preenchido com o nome atual. Ajustes aplicados usam o nome preservado na
 proposta. `freightTotalCents: null`
 significa frete sem valor preservado. O motoboy não recebe `commercial`.
+
+## Frete operacional — decisão posterior às Baselines 0.1–0.3
+
+A cotação comercial usa ViaCEP apenas para preenchimento, Geoapify para geocodificação
+estruturada e rota `motorcycle`, e `src/freight.js` para o preço autoritativo em
+centavos. O endpoint técnico legado `POST /api/freight/quote` continua exercitando
+a fórmula com distância e tempo informados por empresa; **não** grava uma cotação
+de Pedido e não é fonte operacional para venda.
+
+| Rota | Acesso | Contrato |
+|---|---|---|
+| `GET /api/addresses/postal/:cep` | público | CEP com 8 dígitos; retorna `{address:{postalCode,street,neighborhood,city,state}}`. Campos ausentes ficam vazios; número/complemento não são inferidos. |
+| `GET /api/public/freight/companies` | público | Retorna `{available,companies:[{id,name}]}`; somente empresas ativas com origem confirmada. |
+| `POST /api/public/freight/locations` | público | `{address}` normalizado; retorna `{locations}` com endereço interpretado, coordenadas, divergências, `kind`, `eligible` e token temporário para opções precisas ou aproximadas. |
+| `POST /api/public/freight/estimate` | público | `{companyId,address,token,weightKg}`; retorna `{company,estimate,note}`. Não cria Pedido, Entrega ou lançamento. |
+| `GET /api/company/freight-location` | RESPONSAVEL | Retorna endereço cadastral, estado de confirmação e localização confirmada da própria empresa. |
+| `PATCH /api/company/freight-location` | RESPONSAVEL | `{address}`; salva o endereço da empresa da sessão, retorna o mesmo formato do GET e invalida a confirmação se houver mudança material. |
+| `POST /api/company/freight-location/candidates` | RESPONSAVEL | Corpo `{}`; geocodifica o endereço cadastrado da própria empresa. |
+| `POST /api/company/freight-location` | RESPONSAVEL | `{token}`; confirma localização elegível vinculada ao endereço cadastrado. |
+| `POST /api/client/orders/:id/freight-locations` | cliente proprietário | Corpo `{}`; localiza somente o destino preservado do próprio `draft`. |
+| `POST /api/client/orders/:id/freight-quote` | cliente proprietário | `{token}`; obtém rota e grava cotação no `draft` somente se versão, composição, destino, origem e tarifas permanecerem iguais após a chamada externa. |
+
+A estimativa pública contém apenas `company:{id,name}`, `note` e `estimate:{weightKg,distanceMeters,durationSeconds,freightTotalCents}`.
+
+As cotações autenticadas (`quote`) informam provedor, modalidade, origem e destino confirmados,
+versão (no Pedido), distância em metros, duração em segundos, peso, tarifas,
+componentes do cálculo, total em centavos e horário. No Pedido persistem em
+`route_snapshot_json` e `freight_total_cents`. Preço, distância e tempo da rota vêm exclusivamente do backend. As cotações
+aceitam o token, e o ajuste do marcador é enviado somente à etapa de localização.
+A origem empresarial continua elegível quando o endereço normalizado coincide com
+o confirmado em CEP, UF, município, bairro, logradouro, número e complemento.
+A comparação ignora ordem das propriedades, capitalização e espaços redundantes,
+normaliza a formatação do CEP e trata complemento omitido como vazio.
+
+### Conferência e ajuste do ponto no mapa
+
+- `precise` indica correspondência residencial. `approximate` indica uma
+  referência geográfica que requer ajuste e confirmação explícita. `incompatible`
+  indica evidência insuficiente ou conflitante e vem sem token.
+- A referência aproximada deve identificar o logradouro no município, UF e país
+  do cadastro. Uma referência para ajuste exige confiança geral de pelo menos
+  0,8, e o mesmo limite nos níveis de município e logradouro, quando presentes.
+  Referências de edifício também verificam o nível de edifício, quando presente. A região precisa
+  de CEP correspondente ou bairro correspondente. Um bairro explicitamente
+  divergente impede a confirmação. Resultados exclusivamente municipais e
+  confiança zero não são aceitos. Se a busca completa não retornar um candidato
+  utilizável, uma segunda busca consulta o logradouro sem CEP e número.
+- Os resultados diretos e reversos normalizam as 27 UFs por sigla ou nome
+  completo, com ou sem acentos, diferenças de caixa e espaços. Nome e sigla
+  presentes precisam identificar a mesma UF. Estado desconhecido, conflito ou
+  região ampla impedem confirmação. O município sozinho não determina a UF.
+- A numeração registra `numberMatch` como `matching`, `unknown` ou
+  `contradictory`. Ausência do número permite a avaliação das outras evidências.
+  Um número explícito diferente impede confirmar aquele ponto. Para números
+  simples, zeros iniciais e espaços antes de uma letra são normalizados.
+  Sufixos diferentes, frações, hífens e identificadores compostos são preservados.
+- O mesmo endpoint que ofereceu a consulta aceita
+  `{selection:{token,confirmed:true,latitude,longitude}}`, com `address` adicional
+  no simulador. O frontend exige mapa-base carregado para expor uma confirmação
+  utilizável. A tentativa guarda geração, candidato e coordenadas. Movimentação,
+  perda de tiles, mudança do marcador ou do candidato invalidam a tentativa
+  pendente. A recuperação exige novo clique. Respostas antigas não confirmam
+  nem alteram o estado de uma tentativa mais recente.
+  O backend valida os limites das coordenadas e usa a feição mais
+  próxima retornada pela geocodificação reversa da Geoapify. Ela deve confirmar
+  o mesmo logradouro, município, UF, país e evidência regional. A feição pode
+  ficar até 75 metros do ponto escolhido para limitar associações distantes.
+  Essa distância complementa a evidência cadastral e não confirma o número do
+  imóvel. Sem evidência suficiente, o usuário precisa ajustar o ponto ou revisar
+  o endereço; o fluxo comercial permanece bloqueado para essa seleção.
+- O ajuste fica vinculado às coordenadas da sugestão mantida no servidor.
+  Para edifício ou estabelecimento, o deslocamento máximo é 100 metros.
+  Para logradouro, exige-se `bbox` com diagonal até 500 metros e a sugestão
+  dentro dele. O deslocamento máximo é 150 metros, ficando dentro do trecho
+  ou até 40 metros de sua borda. Qualquer `bbox` fornecido, inclusive de
+  edifício, precisa ser válido e respeitar o limite de 500 metros.
+  Os limites restringem o alcance de uma correção local e admitem entrada
+  próxima à via ou ao edifício, sempre combinados com endereço e reversa.
+  Eles não garantem a entrada residencial nem representam tolerância de GPS.
+  Centroides municipais e ruas extensas sem referência compacta permanecem
+  bloqueados. A equipe deverá aferir esses limites na validação prática.
+- Desvios do CEP e ausência do número na sugestão ficam explícitos. A confirmação
+  preserva o endereço cadastral e registra provedor, método
+  (`provider_visual` ou `manual_reverse`), referência espacial, resultado da
+  comparação do número e evidência reversa, quando aplicável. Confirmações
+  manuais atuais recebem `validationVersion: 2`. Tokens, origens e cotações
+  ainda não confirmadas com evidência manual anterior exigem nova validação.
+  Snapshots de Pedidos comercialmente confirmados continuam históricos.
+- Os tokens são opacos, expiram em dez minutos e vinculam a consulta ao endereço
+  e ao contexto. Para empresa e Pedido, o contexto inclui a sessão autenticada
+  e o identificador do recurso. No simulador, inclui o endereço remoto da
+  conexão e o token da consulta. O ajuste retorna um novo `{token}` após a
+  validação; só esse token ou o de uma sugestão precisa serve para confirmar
+  a origem ou solicitar uma rota autoritativa.
+
+Novo `draft` pode existir sem rota, mas `submit` e confirmação comercial exigem
+cotação íntegra. A submissão registra ciência da geração de cotação corrente em
+`order_freight_acceptances`, além da evidência comercial existente. Se origem ou
+tarifa mudar, a confirmação exige recálculo e nova submissão do cliente, mesmo
+quando a versão dos itens não muda. Alterar itens invalida cotação e incrementa
+versão. Pedidos legados conservam `freight_total_cents = NULL` e não recebem
+preço retroativo. Após confirmação, preço, rota e tarifas aceitos não mudam por
+alterações cadastrais; pagamento e distribuição usam os snapshots e o ledger.
+
+Ajuste excepcional com rota operacional preservada recalcula o frete pelo peso
+proposto usando distância, tempo e tarifas aceitos. O histórico do ajuste registra
+valores originais e propostos; `order_adjustment` lança diferenças por componente,
+com chaves distintas `payment/refund-products` e `payment/refund-freight`. Aumento
+em qualquer componente exige quitação simulada antes da aplicação. Um refund do
+outro componente pode coexistir com essa quitação. Ajustes legados com frete
+conhecido, mas sem parâmetros autoritativos, continuam exigindo reconciliação
+quando o peso muda.
+
+Erro de validação: `400`; falta de autorização: `401/403`; objeto inexistente ou
+isolado: `404` (ou erro de pedido indisponível); versão, localização ou cotação
+incompatível: `409`; rota não encontrada ou ponto sem evidência geográfica suficiente: `422`; limite: `429`; provedor
+indisponível/sem chave: `503`. Respostas não incluem `GEOAPIFY_API_KEY`.
+Na busca de localizações, a consulta completa tem limite de 15 s. Após timeout
+ou ausência de candidatos compatíveis, uma consulta simplificada pode durar
+até 20 s, dentro do orçamento total de 35 s. Timeout definitivo, conexão
+indisponível, autenticação inválida e limite do provedor retornam mensagens
+públicas próprias, sem dados da requisição ao provedor. A interface sinaliza
+consultas demoradas enquanto aguarda a resposta.

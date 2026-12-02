@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { normalizeAddress } from "./address.js";
 import { db, recordCompanyAuditInTransaction, seedDevelopmentData, transaction } from "./database.js";
 import { calculateFreight, splitNormalFreight } from "./freight.js";
+import { FreightServiceError, geoapifyAvailable, lookupPostalCode } from "./freight-providers.js";
+import { offerLocations, simulateFreight, quoteDraft, confirmedCompanyLocation, confirmCompanyLocation, companiesWithFreightOrigin, saveCompanyAddress } from "./operational-freight.js";
 import { listCourierFinancialEntries } from "./finance.js";
 import { getOrderChat, listOrderChats, sendOrderChatMessage } from "./order-chat.js";
 import { submitClientOrder, rejectCompanyOrder, confirmCompanyDraftOrder, confirmSimulatedPayment, createDraftOrder, getClientConfirmedOrder, getCompanyDraftOrder, getDraftOrder, listClientConfirmedOrders, listCompanyDraftOrders, listDraftOrders, parseOrderId, updateDraftOrderItems } from "./orders.js";
@@ -113,6 +115,9 @@ function requireCompanyProfile(request, allowedProfiles = ["RESPONSAVEL", "ATEND
   return user;
 }
 
+const freightBinding = (request, resource) => JSON.stringify([resource,
+  resource === "public" ? request.socket.remoteAddress : hashToken(parseCookies(request).ermes_session)]);
+
 const requireCompanyResponsible = (request) => requireCompanyProfile(request, ["RESPONSAVEL"]);
 
 function mapProduct(row) {
@@ -202,6 +207,58 @@ async function api(request, response, url) {
   }
   if (request.method === "GET" && pathname === "/api/auth/me") {
     return json(response, 200, { user: sessionUser(request) });
+  }
+  const postalLookup = pathname.match(/^\/api\/addresses\/postal\/([^/]+)$/);
+  if (request.method === "GET" && postalLookup) {
+    return json(response, 200, { address: await lookupPostalCode(postalLookup[1], { identity: request.socket.remoteAddress }) });
+  }
+  if (request.method === "GET" && pathname === "/api/public/freight/companies") {
+    return json(response, 200, { available: geoapifyAvailable(), companies: companiesWithFreightOrigin() });
+  }
+  if (request.method === "POST" && pathname === "/api/public/freight/locations") {
+    const { address, selection } = await readJson(request);
+    return json(response, 200, await offerLocations(address, { scope: "public", identity: request.socket.remoteAddress,
+      binding: freightBinding(request, "public"), selection }));
+  }
+  if (request.method === "POST" && pathname === "/api/public/freight/estimate") {
+    const body = await readJson(request);
+    return json(response, 200, await simulateFreight(body, { identity: request.socket.remoteAddress,
+      binding: freightBinding(request, "public") }));
+  }
+  if (request.method === "GET" && pathname === "/api/company/freight-location") {
+    const user = requireCompanyResponsible(request);
+    return json(response, 200, confirmedCompanyLocation(user.companyId));
+  }
+  if (request.method === "PATCH" && pathname === "/api/company/freight-location") {
+    const user = requireCompanyResponsible(request);
+    const { address } = await readJson(request);
+    return json(response, 200, saveCompanyAddress(user.companyId, address, () => {
+      if (requireCompanyResponsible(request).companyId !== user.companyId) throw badRequest("Empresa da sessão alterada.");
+    }));
+  }
+  if (request.method === "POST" && pathname === "/api/company/freight-location/candidates") {
+    const user = requireCompanyResponsible(request);
+    const { selection } = await readJson(request);
+    const address = db.prepare("SELECT address_json FROM companies WHERE id = ? AND status = 'active'");
+    const row = address.get(user.companyId);
+    if (!row) throw badRequest("Empresa indisponível.");
+    return json(response, 200, await offerLocations(JSON.parse(row.address_json), {
+      scope: "company", identity: user.id, binding: freightBinding(request, `company:${user.companyId}`), selection,
+      authorize: () => {
+        const current = requireCompanyResponsible(request);
+        if (current.id !== user.id || current.companyId !== user.companyId) throw badRequest("Sessão alterada.");
+        if (address.get(user.companyId)?.address_json !== row.address_json) throw badRequest("Endereço alterado. Consulte novamente.");
+      } }));
+  }
+  if (request.method === "POST" && pathname === "/api/company/freight-location") {
+    const user = requireCompanyResponsible(request);
+    const { token } = await readJson(request);
+    const location = confirmCompanyLocation(user.companyId, user.id, token,
+      freightBinding(request, `company:${user.companyId}`), () => {
+        const current = requireCompanyResponsible(request);
+        if (current.id !== user.id || current.companyId !== user.companyId) throw badRequest("Sessão alterada.");
+      });
+    return json(response, 200, location);
   }
   if (request.method === "POST" && pathname === "/api/auth/register/client") {
     const body = await readJson(request);
@@ -341,6 +398,31 @@ async function api(request, response, url) {
     const user = requireUser(request, ["client"]);
     return json(response, 200, { order: submitClientOrder(user.id,
       parseOrderId(submitOrderMatch[1]), await readJson(request)) });
+  }
+  const orderLocations = pathname.match(/^\/api\/client\/orders\/([^/]+)\/freight-locations$/);
+  if (request.method === "POST" && orderLocations) {
+    const user = requireUser(request, ["client"]);
+    const { selection } = await readJson(request);
+    const orderId = parseOrderId(orderLocations[1]);
+    const row = db.prepare("SELECT destination_snapshot_json FROM orders WHERE id = ? AND client_id = ? AND status = 'draft'")
+      .get(orderId, user.id);
+    if (!row) throw badRequest("Pedido indisponível para cotação.");
+    return json(response, 200, await offerLocations(JSON.parse(row.destination_snapshot_json),
+      { scope: "client", identity: user.id, binding: freightBinding(request, `order:${orderId}`), selection, authorize: () => {
+        if (requireUser(request, ["client"]).id !== user.id) throw badRequest("Sessão alterada.");
+        const current = db.prepare("SELECT destination_snapshot_json AS address FROM orders WHERE id = ? AND client_id = ? AND status = 'draft'")
+          .get(orderId, user.id);
+        if (!current || current.address !== row.destination_snapshot_json) throw badRequest("Destino alterado. Consulte novamente.");
+      } }));
+  }
+  const orderFreightQuote = pathname.match(/^\/api\/client\/orders\/([^/]+)\/freight-quote$/);
+  if (request.method === "POST" && orderFreightQuote) {
+    const user = requireUser(request, ["client"]);
+    const orderId = parseOrderId(orderFreightQuote[1]);
+    const { token } = await readJson(request);
+    return json(response, 200, { quote: await quoteDraft(user.id, orderId, token, { binding: freightBinding(request, `order:${orderId}`), authorize: () => {
+      if (requireUser(request, ["client"]).id !== user.id) throw badRequest("Sessão alterada.");
+    } }) });
   }
   const clientOrderMatch = pathname.match(/^\/api\/client\/orders\/([^/]+)$/);
   if (request.method === "GET" && clientOrderMatch) {
@@ -751,8 +833,8 @@ const server = createServer(async (request, response) => {
     const sqliteConflict = sqliteError && /constraint failed/i.test(String(error.message || ""));
     const duplicateEmail = sqliteConflict && error.message === "UNIQUE constraint failed: users.email";
     const status = sqliteConflict ? 409 : Number(error.statusCode || 500);
-    if (status >= 500) console.error(error);
-    const message = status >= 500 ? "Erro interno."
+    if (status >= 500 && !(error instanceof FreightServiceError)) console.error(error);
+    const message = error instanceof FreightServiceError ? error.message : status >= 500 ? "Erro interno."
       : duplicateEmail ? duplicateEmailMessage
         : sqliteConflict ? "Já existe um cadastro com esses dados."
           : error.message || "Erro interno.";

@@ -45,7 +45,9 @@ test('submissão versionada e decisão comercial empresarial', async (t) => {
   const stranger = await client('stranger@commercial.test');
   const create = async () => {
     const response = await request('/api/client/orders', customer, { companyId: company, items: [{ productId: product, quantity: 1 }] });
-    assert.equal(response.status, 201); return response.body.order.id;
+    assert.equal(response.status, 201);
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(response.body.order.id);
+    return response.body.order.id;
   };
   const read = async id => (await request(`/api/client/orders/${id}`, customer)).body.order;
   const submit = (id, version = 1, cookie = customer) => request(`/api/client/orders/${id}/submit`, cookie, { version });

@@ -8,22 +8,26 @@ export const AUTHORIZED_ADJUSTMENT_ENTRY = `
   WHERE a.state = 'applied' AND a.decided_by = o.client_id
     AND a.order_id = ENTRY.order_id AND a.delivery_id = ENTRY.delivery_id
     AND ENTRY.party_type = 'client' AND ENTRY.party_user_id = o.client_id
-    AND ENTRY.component = 'products' AND ENTRY.reason = 'order_adjustment'
+    AND ENTRY.component IN ('products', 'freight') AND ENTRY.reason = 'order_adjustment'
     AND ENTRY.occurred_at = a.applied_at
     AND EXISTS (SELECT 1 FROM delivery_events e WHERE e.delivery_id = a.delivery_id
       AND e.actor_user_id = a.decided_by AND e.event_type = 'order_adjustment_accepted'
       AND json_extract(e.details_json, '$.adjustmentId') = a.id AND e.occurred_at = a.decided_at)
-    AND ENTRY.idempotency_key = 'order-adjustment:' || a.id || ':' || ENTRY.entry_type || '-products'
+    AND ENTRY.idempotency_key = 'order-adjustment:' || a.id || ':' || ENTRY.entry_type || '-' || ENTRY.component
     AND EXISTS (SELECT 1 FROM delivery_events e WHERE e.delivery_id = a.delivery_id
       AND e.actor_user_id = a.decided_by AND e.event_type = 'order_adjustment_applied'
       AND json_extract(e.details_json, '$.adjustmentId') = a.id AND e.occurred_at = a.applied_at)
-    AND ((ENTRY.entry_type = 'payment' AND a.paid_at = a.applied_at
+    AND ((ENTRY.entry_type = 'payment'
+          AND ((ENTRY.component = 'products' AND a.paid_at = a.applied_at)
+            OR (ENTRY.component = 'freight' AND a.freight_payment_at = a.applied_at))
           AND EXISTS (SELECT 1 FROM delivery_events e WHERE e.delivery_id = a.delivery_id
             AND e.actor_user_id = a.decided_by AND e.event_type = 'order_adjustment_paid'
-            AND json_extract(e.details_json, '$.adjustmentId') = a.id AND e.occurred_at = a.paid_at)
-          AND ENTRY.amount_cents = a.proposed_subtotal - a.original_subtotal)
-      OR (ENTRY.entry_type = 'refund' AND a.paid_at IS NULL
-          AND ENTRY.amount_cents = a.original_subtotal - a.proposed_subtotal))
+            AND json_extract(e.details_json, '$.adjustmentId') = a.id AND e.occurred_at = a.applied_at)
+          AND ENTRY.amount_cents = CASE ENTRY.component WHEN 'products'
+            THEN a.proposed_subtotal - a.original_subtotal ELSE a.proposed_freight - a.original_freight END)
+      OR (ENTRY.entry_type = 'refund'
+          AND ENTRY.amount_cents = CASE ENTRY.component WHEN 'products'
+            THEN a.original_subtotal - a.proposed_subtotal ELSE a.original_freight - a.proposed_freight END))
     AND ENTRY.amount_cents > 0
 `;
 
@@ -49,6 +53,7 @@ const adjustmentTable = `
     decided_at TEXT,
     applied_at TEXT,
     paid_at TEXT,
+    freight_payment_at TEXT,
     CHECK((state = 'pending' AND decided_by IS NULL AND decided_at IS NULL)
        OR (state <> 'pending' AND decided_by IS NOT NULL AND decided_at IS NOT NULL)),
     CHECK((state = 'applied') = (applied_at IS NOT NULL)),
@@ -62,6 +67,9 @@ export function evolveOrderAdjustmentSchema(database) {
   const columns = database.prepare("PRAGMA table_info(order_adjustments)").all();
   if (!columns.some(({ name }) => name === "cancelled_at")) {
     database.exec("ALTER TABLE order_adjustments ADD COLUMN cancelled_at TEXT");
+  }
+  if (!columns.some(({ name }) => name === "freight_payment_at")) {
+    database.exec("ALTER TABLE order_adjustments ADD COLUMN freight_payment_at TEXT");
   }
   database.exec(adjustmentConstraints);
 }
@@ -155,7 +163,8 @@ const adjustmentConstraints = `
         (NEW.cancelled_at IS NOT NULL AND OLD.state IN ('pending', 'awaiting_payment')
           AND NEW.state = OLD.state AND NEW.decided_by IS OLD.decided_by
           AND NEW.decided_at IS OLD.decided_at AND NEW.applied_at IS OLD.applied_at
-          AND NEW.paid_at IS OLD.paid_at AND is_canonical_timestamp(NEW.cancelled_at) = 1
+          AND NEW.paid_at IS OLD.paid_at AND NEW.freight_payment_at IS OLD.freight_payment_at
+          AND is_canonical_timestamp(NEW.cancelled_at) = 1
           AND NEW.cancelled_at BETWEEN COALESCE(OLD.decided_at, OLD.created_at) AND CURRENT_TIMESTAMP)
         OR (NEW.cancelled_at IS NULL AND is_canonical_timestamp(NEW.decided_at) = 1
           AND NEW.decided_at BETWEEN OLD.created_at AND CURRENT_TIMESTAMP
@@ -163,11 +172,17 @@ const adjustmentConstraints = `
             AND NEW.applied_at BETWEEN NEW.decided_at AND CURRENT_TIMESTAMP))
           AND ((OLD.state = 'pending' AND NEW.state = 'rejected')
             OR (OLD.state = 'pending' AND NEW.state = 'awaiting_payment'
-              AND OLD.proposed_subtotal > OLD.original_subtotal)
+              AND (OLD.proposed_subtotal > OLD.original_subtotal
+                OR OLD.proposed_freight > OLD.original_freight))
             OR (OLD.state = 'pending' AND NEW.state = 'applied'
-              AND OLD.proposed_subtotal <= OLD.original_subtotal AND NEW.paid_at IS NULL)
+              AND OLD.proposed_subtotal <= OLD.original_subtotal
+              AND NOT (OLD.proposed_freight > OLD.original_freight)
+              AND NEW.paid_at IS NULL AND NEW.freight_payment_at IS NULL)
             OR (OLD.state = 'awaiting_payment' AND NEW.state = 'applied'
-              AND NEW.decided_at IS OLD.decided_at AND NEW.paid_at IS NOT NULL))))
+              AND NEW.decided_at IS OLD.decided_at
+              AND (OLD.proposed_subtotal > OLD.original_subtotal) = (NEW.paid_at IS NOT NULL)
+              AND (OLD.proposed_freight > OLD.original_freight) = (NEW.freight_payment_at IS NOT NULL)
+              AND (NEW.freight_payment_at IS NULL OR NEW.freight_payment_at = NEW.applied_at)))))
     BEGIN SELECT RAISE(ABORT, 'invalid adjustment transition'); END;
 
   CREATE TRIGGER IF NOT EXISTS adjustment_no_delete BEFORE DELETE ON order_adjustments

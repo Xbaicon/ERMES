@@ -69,6 +69,35 @@ export function calculateFreight({ weightKg, distanceKm, estimatedMinutes, confi
   };
 }
 
+// Os provedores informam metros e segundos. Calcular a razão em inteiros evita
+// arredondar distância ou duração antes da soma monetária.
+export function calculateFreightFromRoute({ weightKg, distanceMeters, durationSeconds, config = DEFAULT_FREIGHT_CONFIG }) {
+  for (const [value, label] of [[distanceMeters, "distância"], [durationSeconds, "duração"]]) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      throw new RangeError(`A ${label} da rota deve ser um número não negativo e finito.`);
+    }
+  }
+  const distance = decimalParts(distanceMeters);
+  const duration = decimalParts(durationSeconds);
+  const distanceScale = 1000n * 10n ** BigInt(distance.decimalPlaces);
+  const durationScale = 60n * 10n ** BigInt(duration.decimalPlaces);
+  const weightCents = weightFeeCents(weightKg, config);
+  const totalNumerator = BigInt(weightCents) * distanceScale * durationScale
+    + distance.numerator * BigInt(config.perKmCents) * durationScale
+    + duration.numerator * BigInt(config.perMinuteCents) * distanceScale;
+  const denominator = distanceScale * durationScale;
+  const rounded = (2n * totalNumerator + denominator) / (2n * denominator);
+  if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("O total do frete excede o limite seguro.");
+  return {
+    weightKg: Number(weightKg), distanceMeters, durationSeconds,
+    distanceKm: distanceMeters / 1000, estimatedMinutes: durationSeconds / 60,
+    weightCents, perKmCents: config.perKmCents, perMinuteCents: config.perMinuteCents,
+    distanceUnroundedCents: Number(distance.numerator * BigInt(config.perKmCents)) / Number(distanceScale),
+    timeUnroundedCents: Number(duration.numerator * BigInt(config.perMinuteCents)) / Number(durationScale),
+    totalCents: Number(rounded), currency: "BRL",
+  };
+}
+
 export function splitNormalFreight(totalCents) {
   if (typeof totalCents !== "number" || !Number.isSafeInteger(totalCents) || totalCents < 0) {
     throw new RangeError("O total deve ser informado em centavos inteiros seguros.");

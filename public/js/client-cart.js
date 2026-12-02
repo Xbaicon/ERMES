@@ -1,3 +1,5 @@
+import { bindPostalLookup } from "./postal-lookup.js";
+
 export function createCart() {
   let company = null;
   const items = new Map();
@@ -108,6 +110,8 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   const destinationTypes = [...document.querySelectorAll("[data-client-destination-type]")];
   const manualAddress = document.querySelector("[data-client-manual-address]");
   const addressFields = [...document.querySelectorAll("[data-order-address-field]")];
+  bindPostalLookup(manualAddress, { api,
+    fields: (name) => addressFields.find((input) => input.dataset.orderAddressField === name) });
   const recipientTypes = [...document.querySelectorAll("[data-client-recipient-type]")];
   const otherRecipient = document.querySelector("[data-client-other-recipient]");
   const recipientName = document.querySelector("[data-client-recipient-name]");

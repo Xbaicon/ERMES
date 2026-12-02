@@ -1,6 +1,7 @@
 import { db, transaction } from "./database.js";
 import { calculateDraftTotals, loadStoredItems, parseDraftItemsUpdate } from "./orders.js";
 import { sealAdjustmentSnapshot, verifyAdjustmentSnapshot } from "./security.js";
+import { calculateFreightFromRoute } from "./freight.js";
 import {
   adjustmentAvailableBalance, insertFinancialEntryInTransaction, recordProductUnavailableInTransaction,
 } from "./finance.js";
@@ -18,6 +19,7 @@ function operation(deliveryId, owner, role) {
     d.return_reason AS returnReason, d.return_reported_at AS returnReportedAt, d.returned_at AS returnedAt,
     o.id AS orderId, o.status AS orderStatus, o.company_id AS companyId, o.client_id AS clientId,
     o.version, o.items_total_cents AS itemsTotalCents, o.freight_total_cents AS freightTotalCents,
+    o.route_snapshot_json AS routeSnapshotJson,
     o.payment_status AS paymentStatus, o.payment_paid_at AS paymentPaidAt
     FROM deliveries d JOIN orders o ON o.id = d.order_id WHERE d.id = ?`).get(deliveryId);
   if (!row || row[role === "company" ? "companyId" : "clientId"] !== owner) {
@@ -100,13 +102,14 @@ function publicAdjustment(adjustment) {
       items: JSON.parse(adjustment.proposed_items), subtotalCents: adjustment.proposed_subtotal,
       weightKg: adjustment.proposed_weight, freightTotalCents: adjustment.proposed_freight,
     },
-    differenceCents: adjustment.proposed_subtotal - adjustment.original_subtotal,
+    differenceCents: adjustment.proposed_subtotal + (adjustment.proposed_freight ?? 0)
+      - adjustment.original_subtotal - (adjustment.original_freight ?? 0),
     requiresPayment: adjustment.state === "awaiting_payment" && adjustment.cancelled_at === null,
     decision: adjustment.state === "pending" ? null : adjustment.state === "rejected" ? "rejected" : "accepted",
     createdAt: adjustment.created_at,
     decidedAt: adjustment.decided_at,
     appliedAt: adjustment.applied_at,
-    paidAt: adjustment.paid_at,
+    paidAt: adjustment.paid_at ?? adjustment.freight_payment_at,
     cancelledAt: adjustment.cancelled_at,
   };
 }
@@ -194,16 +197,30 @@ function validatedProposedComposition(row, original, proposedItemsJson, persiste
     if (!persisted) throw error;
     throw problem("A composição proposta excede seus limites ou exige reconciliação.");
   }
+  let proposedFreight = row.freightTotalCents;
   if (row.freightTotalCents !== null && original.totals.exactWeight !== totals.exactWeight) {
-    throw problem("Frete conhecido exige reconciliação: faltam distância e tempo autoritativos.");
+    let route;
+    try { route = JSON.parse(row.routeSnapshotJson); } catch { /* legado sem fonte operacional */ }
+    if (route?.provider !== "geoapify" || route.mode !== "motorcycle") {
+      throw problem("Frete conhecido exige reconciliação: faltam distância e tempo autoritativos.");
+    }
+    try {
+      const originalFreight = calculateFreightFromRoute({ weightKg: original.totals.weightKg,
+        distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
+        config: route.tariffs }).totalCents;
+      proposedFreight = calculateFreightFromRoute({ weightKg: totals.weightKg,
+        distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
+        config: route.tariffs }).totalCents;
+      if (originalFreight !== row.freightTotalCents) throw problem("O frete histórico exige reconciliação.");
+    } catch (error) { if (error.statusCode) throw error; throw problem("Rota ou tarifa histórica inválida."); }
   }
   if (persisted && (persisted.proposed_subtotal !== totals.itemsTotalCents
     || persisted.proposed_weight !== totals.weightKg
     || persisted.original_weight !== original.totals.weightKg
-    || persisted.proposed_freight !== row.freightTotalCents)) {
+    || persisted.proposed_freight !== proposedFreight)) {
     throw problem("Os totais da composição proposta exigem reconciliação.");
   }
-  return { items, totals };
+  return { items, totals, proposedFreight };
 }
 
 export function proposeAdjustment(deliveryId, companyId, actorId, body) {
@@ -240,7 +257,7 @@ export function proposeAdjustment(deliveryId, companyId, actorId, body) {
       throw problem("A proposta deve alterar a composição.", 400);
     }
     const proposedItemsJson = serialize(proposed);
-    const { totals } = validatedProposedComposition(row, original, proposedItemsJson);
+    const { totals, proposedFreight } = validatedProposedComposition(row, original, proposedItemsJson);
     const timestamp = now();
     const { lastInsertRowid } = db.prepare(`INSERT INTO order_adjustments
       (order_id, delivery_id, company_id, proposed_by, base_version, original_items, proposed_items,
@@ -248,7 +265,7 @@ export function proposeAdjustment(deliveryId, companyId, actorId, body) {
        proposed_freight, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(row.orderId, deliveryId, companyId, actorId, version, serialize(original.items), proposedItemsJson,
         row.itemsTotalCents, totals.itemsTotalCents, original.totals.weightKg, totals.weightKg,
-        row.freightTotalCents, row.freightTotalCents, timestamp);
+        row.freightTotalCents, proposedFreight, timestamp);
     const adjustment = db.prepare("SELECT * FROM order_adjustments WHERE id = ?")
       .get(Number(lastInsertRowid));
     db.prepare(`INSERT INTO order_adjustment_validations
@@ -302,7 +319,8 @@ export function closeUnavailableDelivery(deliveryId, companyId, actorId, version
 }
 
 function validateAdditionalPayment(row, adjustment) {
-  const difference = adjustment.proposed_subtotal - adjustment.original_subtotal;
+  const difference = Math.max(0, adjustment.proposed_subtotal - adjustment.original_subtotal)
+    + Math.max(0, (adjustment.proposed_freight ?? 0) - (adjustment.original_freight ?? 0));
   try {
     return adjustmentAvailableBalance(db, row, { additionalPayment: difference });
   } catch (error) {
@@ -314,10 +332,15 @@ function validateAdditionalPayment(row, adjustment) {
 }
 
 function apply(row, adjustment, proposedItems, actorId, timestamp, paying) {
-  const difference = adjustment.proposed_subtotal - adjustment.original_subtotal;
   const balance = paying ? validateAdditionalPayment(row, adjustment) : adjustmentAvailableBalance(db, row);
-  if (difference < 0 && balance.products < -difference) {
-    throw problem("O saldo pago é insuficiente para o reembolso do ajuste.");
+  const deltas = {
+    products: adjustment.proposed_subtotal - adjustment.original_subtotal,
+    freight: (adjustment.proposed_freight ?? 0) - (adjustment.original_freight ?? 0),
+  };
+  for (const [component, difference] of Object.entries(deltas)) {
+    if (difference < 0 && balance[component] < -difference) {
+      throw problem("O saldo pago é insuficiente para o reembolso do ajuste.");
+    }
   }
   db.prepare("DELETE FROM order_items WHERE order_id = ?").run(row.orderId);
   const insert = db.prepare(`INSERT INTO order_items
@@ -331,20 +354,24 @@ function apply(row, adjustment, proposedItems, actorId, timestamp, paying) {
     .run(adjustment.proposed_subtotal, adjustment.proposed_freight, timestamp, row.orderId, adjustment.base_version);
   if (updated.changes !== 1) throw problem("A versão comercial foi alterada.");
   db.prepare(`UPDATE order_adjustments SET state = 'applied', decided_by = ?,
-    decided_at = COALESCE(decided_at, ?), applied_at = ?, paid_at = ? WHERE id = ?`)
-    .run(actorId, timestamp, timestamp, paying ? timestamp : null, adjustment.id);
+    decided_at = COALESCE(decided_at, ?), applied_at = ?, paid_at = ?, freight_payment_at = ? WHERE id = ?`)
+    .run(actorId, timestamp, timestamp,
+      paying && deltas.products > 0 ? timestamp : null,
+      paying && deltas.freight > 0 ? timestamp : null, adjustment.id);
   if (paying) audit(row.id, actorId, "order_adjustment_paid", timestamp, { adjustmentId: adjustment.id });
   audit(row.id, actorId, "order_adjustment_applied", timestamp, { adjustmentId: adjustment.id });
-  if (difference !== 0) {
+  for (const [component, difference] of Object.entries(deltas)) {
+    if (difference === 0) continue;
     const entryType = difference > 0 ? "payment" : "refund";
     insertFinancialEntryInTransaction(db, {
-      orderId: row.orderId, deliveryId: row.id, entryType, component: "products",
+      orderId: row.orderId, deliveryId: row.id, entryType, component,
       partyType: "client", partyId: actorId, amountCents: Math.abs(difference),
       reason: "order_adjustment", occurredAt: timestamp,
-      idempotencyKey: `order-adjustment:${adjustment.id}:${entryType}-products`,
+      idempotencyKey: `order-adjustment:${adjustment.id}:${entryType}-${component}`,
     });
   }
-  adjustmentAvailableBalance(db, { ...row, itemsTotalCents: adjustment.proposed_subtotal });
+  adjustmentAvailableBalance(db, { ...row, itemsTotalCents: adjustment.proposed_subtotal,
+    freightTotalCents: adjustment.proposed_freight });
 }
 
 export function decideAdjustment(deliveryId, adjustmentId, clientId, action) {
@@ -359,7 +386,8 @@ export function decideAdjustment(deliveryId, adjustmentId, clientId, action) {
     }
     if ((action === "accept" && ["awaiting_payment", "applied"].includes(adjustment.state))
       || (action === "reject" && adjustment.state === "rejected")
-      || (action === "pay" && adjustment.state === "applied" && adjustment.paid_at !== null)) {
+      || (action === "pay" && adjustment.state === "applied"
+        && (adjustment.paid_at !== null || adjustment.freight_payment_at !== null))) {
       return publicAdjustment(adjustment);
     }
     if (!openStates.has(adjustment.state)
@@ -386,7 +414,8 @@ export function decideAdjustment(deliveryId, adjustmentId, clientId, action) {
       audit(deliveryId, clientId, "order_adjustment_rejected", timestamp, details);
       close(row, clientId, timestamp, adjustmentId);
     } else if (action === "accept") {
-      const requiresPayment = adjustment.proposed_subtotal > adjustment.original_subtotal;
+      const requiresPayment = adjustment.proposed_subtotal > adjustment.original_subtotal
+        || adjustment.proposed_freight > adjustment.original_freight;
       if (requiresPayment) validateAdditionalPayment(row, adjustment);
       audit(deliveryId, clientId, "order_adjustment_accepted", timestamp, details);
       if (requiresPayment) {

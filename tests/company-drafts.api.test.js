@@ -46,6 +46,7 @@ test("API de consulta de pedidos draft pela empresa", async (context) => {
     });
     assert.equal(response.status, 201);
     const order = (await response.json()).order;
+    db.prepare("UPDATE orders SET freight_quote_required = 0 WHERE id = ?").run(order.id);
     assert.equal((await request(`/api/client/orders/${order.id}/submit`, {
       cookie, method: "POST", body: { version: 1 },
     })).status, 200);
@@ -121,8 +122,8 @@ test("API de consulta de pedidos draft pela empresa", async (context) => {
     assert.equal(response.status, 200);
     const { order } = await response.json();
     assert.deepEqual(Object.keys(order).sort(), [
-      "destinationSnapshot", "id", "items", "itemsTotalCents", "officialStatus", "recipientSnapshot",
-      "status", "version", "weightKg",
+      "destinationSnapshot", "freightTotalCents", "id", "items", "itemsTotalCents", "officialStatus",
+      "recipientSnapshot", "routeSnapshot", "status", "version", "weightKg",
     ]);
     assert.equal(order.id, ownDraft.id);
     assert.equal(order.status, "draft");
@@ -132,7 +133,9 @@ test("API de consulta de pedidos draft pela empresa", async (context) => {
     assert.deepEqual(order.items, ownDraft.items);
     assert.equal(order.itemsTotalCents, 3980);
     assert.equal(order.weightKg, 1);
-    assert.doesNotMatch(JSON.stringify(order), /clientId|email|password|session|payment|freight|route/i);
+    assert.equal(order.freightTotalCents, null);
+    assert.equal(order.routeSnapshot, null);
+    assert.doesNotMatch(JSON.stringify(order), /clientId|email|password|session|payment/i);
     assert.deepEqual({ ...db.prepare("SELECT * FROM orders WHERE id = ?").get(ownDraft.id) }, beforeOrder);
     assert.deepEqual(db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all(ownDraft.id)
       .map((item) => ({ ...item })), beforeItems);
