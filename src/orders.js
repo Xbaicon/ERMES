@@ -13,6 +13,7 @@ import { isSystemAddressBlocked } from "./system-address-evidence.js";
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
 function projectedOfficialOrderStatus(order) {
+  if (db.prepare("SELECT 1 FROM draft_cancellations WHERE order_id = ?").get(order.id)) return "CANCELADO";
   const delivery = db.prepare("SELECT id, status FROM deliveries WHERE order_id = ?").get(order.id);
   return officialOrderStatus(order.status, delivery?.status,
     delivery ? terminalDeliveryEvent(db, delivery.id) : null, commercialEvidence(db, order.id));
@@ -201,6 +202,7 @@ function findOwnedOrder(clientId, orderId, allowRejected = false) {
                             JOIN companies c ON c.id = o.company_id
                             WHERE o.id = ? AND o.client_id = ?`).get(orderId, clientId);
   if (!order) throw orderError("Pedido não encontrado.", 404);
+  if (db.prepare("SELECT 1 FROM draft_cancellations WHERE order_id = ?").get(orderId)) throw orderError("Pedido cancelado.", 409);
   if (order.status !== "draft" && !(allowRejected && order.status === "rejected")) {
     throw orderError("Este pedido não está mais em estado draft.", 409);
   }
@@ -278,7 +280,7 @@ export function listDraftOrders(clientId) {
                             c.name AS companyName
                      FROM orders o
                      JOIN companies c ON c.id = o.company_id
-                     WHERE o.client_id = ? AND o.status IN ('draft', 'rejected')
+                     WHERE o.client_id = ? AND o.status IN ('draft', 'rejected') AND NOT EXISTS (SELECT 1 FROM draft_cancellations x WHERE x.order_id=o.id)
                      ORDER BY o.updated_at DESC, o.id DESC`).all(clientId).map((order) => {
     const items = loadStoredItems(order.id);
     const totals = calculateDraftTotals(items);
@@ -301,6 +303,44 @@ export function getDraftOrder(clientId, orderId) {
   return mapDraftOrder(order, loadStoredItems(order.id));
 }
 
+// Consulta histórica separada: as verificações de findOwnedOrder continuam
+// protegendo todas as operações que exigem um Pedido editável.
+export function listCancelledDraftOrders(clientId) {
+  return db.prepare(`SELECT o.id, o.version, c.name AS companyName,
+      x.cancelled_at AS cancelledAt
+    FROM draft_cancellations x JOIN orders o ON o.id = x.order_id
+    JOIN companies c ON c.id = o.company_id
+    WHERE x.client_id = ? AND o.client_id = ?
+    ORDER BY x.cancelled_at DESC, o.id DESC`).all(clientId, clientId).map((row) => ({
+      id: row.id, version: row.version, companyName: row.companyName,
+      cancelledAt: row.cancelledAt, officialStatus: "CANCELADO",
+    }));
+}
+
+export function getCancelledDraftOrder(clientId, orderId) {
+  const order = db.prepare(`SELECT o.id, o.client_id AS clientId,
+      o.company_id AS companyId, o.status,
+      CAST(o.items_total_cents AS TEXT) AS itemsTotalCents,
+      o.destination_snapshot_json AS destinationSnapshotJson,
+      o.recipient_snapshot_json AS recipientSnapshotJson,
+      o.version, o.freight_quote_required AS freightQuoteRequired,
+      o.freight_quote_generation AS freightQuoteGeneration,
+      o.route_snapshot_json AS routeSnapshotJson,
+      o.freight_total_cents AS freightTotalCents,
+      o.created_at AS createdAt, o.updated_at AS updatedAt,
+      c.name AS companyName, x.cancelled_at AS cancelledAt,
+      x.version AS cancelledVersion
+    FROM draft_cancellations x JOIN orders o ON o.id = x.order_id
+    JOIN companies c ON c.id = o.company_id
+    WHERE x.order_id = ? AND x.client_id = ? AND o.client_id = ?`)
+    .get(orderId, clientId, clientId);
+  if (!order) throw orderError("Pedido cancelado não encontrado.", 404);
+  const mapped = mapDraftOrder(order, loadStoredItems(order.id));
+  return { ...mapped, status: "cancelled", officialStatus: "CANCELADO",
+    cancellation: { cancelledAt: order.cancelledAt, version: order.cancelledVersion },
+    readOnly: true };
+}
+
 function findCompanyDraftOrder(companyId, orderId) {
   const order = db.prepare(`SELECT o.id, o.status, o.version,
                                    o.freight_total_cents AS freightTotalCents,
@@ -310,6 +350,7 @@ function findCompanyDraftOrder(companyId, orderId) {
                             FROM orders o
                             WHERE o.id = ? AND o.company_id = ?`).get(orderId, companyId);
   if (!order) throw orderError("Pedido não encontrado.", 404);
+  if (db.prepare("SELECT 1 FROM draft_cancellations WHERE order_id = ?").get(orderId)) throw orderError("Pedido cancelado.", 409);
   if (order.status !== "draft") throw orderError("Este pedido não está mais em estado draft.", 409);
   return order;
 }
@@ -674,7 +715,8 @@ export function confirmSimulatedPayment(clientId, orderId, body) {
       return { order: mapClientConfirmedOrder(order, snapshot), ...ensured };
     }
 
-    const delivery = db.prepare("SELECT id, status FROM deliveries WHERE order_id = ?").get(order.id);
+    if (db.prepare("SELECT 1 FROM draft_cancellations WHERE order_id = ?").get(order.id)) return "CANCELADO";
+  const delivery = db.prepare("SELECT id, status FROM deliveries WHERE order_id = ?").get(order.id);
     if (delivery && ["completed", "cancelled", "returned"].includes(delivery.status)) {
       throw orderError("O pedido já foi encerrado.", 409);
     }
@@ -721,6 +763,11 @@ export function confirmCompanyDraftOrder(companyId, orderId, actorUserId, body) 
     if (commercialEvidence(db, order.id).submittedVersion !== order.version) {
       throw orderError("O pedido precisa ser submetido pelo cliente na versão atual.", 409);
     }
+    if (db.prepare(`SELECT 1 FROM order_items i JOIN products p ON p.id = i.product_id
+      WHERE i.order_id = ? AND (p.is_available <> 1 OR p.archived_at IS NOT NULL)
+      LIMIT 1`).get(order.id)) {
+      throw orderError("Há produto arquivado ou indisponível. Avalie o ajuste comercial ou recuse o Pedido.", 409);
+    }
     const confirmation = confirmationSnapshot(order);
     requireProcessableSystemAddress(confirmation.snapshot);
     const update = db.prepare(`UPDATE orders
@@ -742,6 +789,7 @@ export function submitClientOrder(clientId, orderId, body) {
   return transaction(() => {
     const order = findOwnedOrder(clientId, orderId);
     if (order.version !== version) throw orderError("A versão do pedido foi alterada.", 409);
+    if(db.prepare('SELECT 1 FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=? AND (p.archived_at IS NOT NULL OR p.is_available=0)').get(orderId)) throw orderError("Há produtos indisponíveis ou arquivados. Revise os itens antes de enviar.",409);
     const snapshot = confirmationSnapshot(order);
     requireProcessableSystemAddress(snapshot.snapshot);
     if (order.freightQuoteRequired) db.prepare(`INSERT INTO order_freight_acceptances
@@ -847,5 +895,34 @@ export function createDraftOrder(clientId, body) {
       destinationSnapshot: { ...address },
       recipientSnapshot: { ...recipient },
     };
+  });
+}
+
+export function changeDraftDestination(clientId, orderId, body) {
+  if (!isObject(body)) throw orderError("Informe destino e versão.");
+  allowOnly(body, ["version", "address"]);
+  const version = positiveSafeInteger(body.version, "version");
+  const address = normalizeAddress(body.address);
+  return transaction(() => {
+    const order = findOwnedOrder(clientId, orderId);
+    if (order.version !== version || commercialEvidence(db, orderId).submittedVersion === version) throw orderError("O Pedido não está mais em montagem nesta versão.", 409);
+    requireProcessableSystemAddress(address);
+    if (!sameStoredAddress(order.destinationSnapshotJson, JSON.stringify(address))) {
+      db.prepare(`UPDATE orders SET destination_snapshot_json=?, version=version+1,
+        route_snapshot_json=NULL, freight_total_cents=NULL,
+        freight_quote_generation=freight_quote_generation+1, updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(JSON.stringify(address),orderId);
+    }
+    return getDraftOrder(clientId, orderId);
+  });
+}
+export function cancelDraft(clientId, orderId, body) {
+  if (!isObject(body) || body.confirm !== true) throw orderError("Confirme explicitamente o cancelamento.");
+  allowOnly(body, ["version", "confirm"]);
+  const version = positiveSafeInteger(body.version, "version");
+  return transaction(() => {
+    const order = findOwnedOrder(clientId, orderId);
+    if (order.version !== version || commercialEvidence(db, orderId).submittedVersion === version) throw orderError("O Pedido não está mais em montagem nesta versão.", 409);
+    db.prepare('INSERT INTO draft_cancellations(order_id,client_id,version) VALUES(?,?,?)').run(orderId,clientId,version);
+    return {id:orderId,officialStatus:"CANCELADO"};
   });
 }

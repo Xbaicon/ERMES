@@ -321,3 +321,46 @@ A implementação está em revisão; os testes usam respostas simuladas. Ainda s
 necessários teste real da chave configurada pela equipe, aferição de endereços
 ambíguos, cotas e provedor no computador afetado, navegador móvel e validação
 física. A aprovação final de MEL-005 e FRONT-01 não foi antecipada por esta nota.
+
+## Estado do incremento de encerramento funcional
+
+As referências anteriores a frete/completude aguardando integração são registros
+históricos: PR #45 foi integrada em ae1f4657693e377597fdc726a932ceb75a1f67d7.
+`ENCERRAMENTO_FUNCIONAL.md` formaliza o incremento autorizado, sem Baseline 0.4.
+
+O incremento foi publicado na branch `feat/encerramento-funcional` no commit
+`a8fd44c660acd99b36674845a7a5550a431a16d3`, após revisão focada de
+ENC-001 e ENC-002. As implementações incluem restrição de novos veículos a motocicletas,
+edição/arquivamento de produtos, consulta postal sucessiva, edição versionada do
+destino, cancelamento em montagem, chat por atribuição nos painéis da Entrega,
+validação de data e assistência por localização pontual do cliente. Alterações
+financeiras e geográficas seguem as proteções anteriores. A aprovação independente
+não foi antecipada. A investigação da MEL-016 foi concluída sem evidência de
+correção pequena e segura para os casos rejeitados. A decisão é adiá-la para
+evolução posterior à entrega acadêmica, mantendo-a pendente e preservando os
+critérios atuais de validação. O diagnóstico agregado e as condições para
+retomada constam em `TECHNICAL_DEBT.md`.
+
+MEL-019 acrescenta acabamento dos formulários, preços em reais na interface,
+ocultação visual de produtos arquivados, seleção circular de destino, formulário
+único de cadastro/edição, regularização visual de veículo legado e apresentação
+do autor e horário de Brasília no chat da Entrega. A implementação foi publicada
+na branch em `e240fcb63246b2c02a1d6484d2fc47d35d3abc14` e aprovada em
+revisão independente focada, com 620/620 testes completos, 31/31 direcionados,
+verificação estática e smoke em Chromium desktop e mobile emulado. A homologação
+prática da MEL-019 ainda não foi concluída; o smoke não equivale a teste físico.
+
+O responsável pelo projeto autorizou prosseguir para a etapa técnica de migração
+SQLite → MySQL apesar dessa homologação pendente. O escopo funcional será
+congelado **após a integração deste incremento à main**; esta preparação não
+constitui integração nem inicia a migração. Os controles funcionais, financeiros
+e de autorização vigentes permanecem como referência para a regressão futura.
+
+Validação física HTTPS (MEL-014) permanece pendente. MEL-015 está descartada.
+MEL-016 continua pendente e adiada, conforme `TECHNICAL_DEBT.md`; DT-006 mantém
+causa indeterminada. O acesso ao provedor cartográfico apresentou dificuldades
+no ambiente institucional do SENAI, inclusive fora da aplicação; a causa não
+foi determinada e não se atribui o comportamento ao ERMES ou ao provedor.
+Administrador global, recuperação de senha, promoções, PWA, push, aplicativo
+nativo, pagamento real e Vercel continuam fora desta etapa. MySQL pertence à
+próxima etapa técnica isolada, ainda não iniciada.

@@ -29,3 +29,19 @@ ajustado. Retém respostas de geocodificação reversa para testar perda do mapa
 marcador fora da vista, alteração de coordenadas, troca de candidato e de geração.
 Verifica a recuperação com novo clique e a chegada de erro de uma tentativa
 antiga durante uma confirmação mais recente. A validação dos tiles de produção exige acesso ao provedor real.
+
+## Smoke da MEL-019
+
+Com as mesmas dependências temporárias, execute:
+
+```sh
+PLAYWRIGHT_MODULE="$browser_deps/node_modules/playwright-core/index.mjs" \
+  CHROMIUM_BIN=/usr/bin/chromium node tests/browser/mel019.mjs
+```
+
+O smoke usa banco SQLite fictício e viewports de 1366 e 390 px. Confere cadastro,
+edição sem duplicação, conversão do preço, descarte explícito, ocultação de
+produto arquivado, três destinos, descarte de resposta de localização obsoleta,
+largura dos formulários e apresentação do chat. Capturas ficam em `/tmp/ermes-mel019-*.png`.
+O endereço obtido da localização e as mensagens do chat são simulados; o teste
+não substitui a validação física do GPS nem dos provedores externos.

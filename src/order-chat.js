@@ -25,7 +25,7 @@ function ownedOrder(actor, orderId) {
   const ownerId = actor.role === "client" ? actor.id : actor.companyId;
   const order = db.prepare(`SELECT o.id, o.status, o.created_at AS createdAt,
                                    o.updated_at AS updatedAt,
-                                   d.status AS deliveryStatus
+                                   d.status AS deliveryStatus, EXISTS(SELECT 1 FROM draft_cancellations dc WHERE dc.order_id=o.id) AS draftCancelled
                             FROM orders o
                             LEFT JOIN deliveries d ON d.order_id = o.id
                             WHERE o.id = ? AND ${ownership}`).get(orderId, ownerId);
@@ -34,7 +34,7 @@ function ownedOrder(actor, orderId) {
 }
 
 function isReadOnly(order) {
-  return !WRITABLE_ORDER_STATES.has(order.status)
+  return Boolean(order.draftCancelled) || !WRITABLE_ORDER_STATES.has(order.status)
     || TERMINAL_DELIVERY_STATES.has(order.deliveryStatus);
 }
 
@@ -84,7 +84,7 @@ export function listOrderChats(actorInput) {
   const ownership = actor.role === "client" ? "o.client_id = ?" : "o.company_id = ?";
   const ownerId = actor.role === "client" ? actor.id : actor.companyId;
   return db.prepare(`SELECT o.id, o.status, o.created_at AS createdAt,
-                            o.updated_at AS updatedAt, d.status AS deliveryStatus,
+                            o.updated_at AS updatedAt, d.status AS deliveryStatus, EXISTS(SELECT 1 FROM draft_cancellations dc WHERE dc.order_id=o.id) AS draftCancelled,
                             EXISTS(SELECT 1 FROM order_chat_messages message
                               WHERE message.order_id = o.id) AS hasMessages,
                             COALESCE((SELECT MAX(message.id) FROM order_chat_messages message

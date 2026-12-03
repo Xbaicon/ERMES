@@ -1,3 +1,8 @@
+import { reverseClientAddress, limitExternalUse } from "./freight-providers.js";
+import { deliveryChat } from "./delivery-chat.js";
+import { editProduct } from "./products.js";
+import { changeDraftDestination, cancelDraft, listCancelledDraftOrders, getCancelledDraftOrder } from "./orders.js";
+import { assertBirthDate } from "./validation.js";
 import { decideAdjustment, getAdjustment, proposeAdjustment } from "./order-adjustments.js";
 import { createServer } from "node:http";
 import packageInfo from "../package.json" with { type: "json" };
@@ -263,6 +268,7 @@ async function api(request, response, url) {
   if (request.method === "POST" && pathname === "/api/auth/register/client") {
     const body = await readJson(request);
     requireFields(body, ["fullName", "email", "birthDate", "password"]);
+    assertBirthDate(body.birthDate);
     assertPassword(body.password);
     if (!isEmail(body.email)) throw Object.assign(new Error("Informe um e-mail válido."), { statusCode: 400 });
     const result = db.prepare(`INSERT INTO users (role, full_name, email, birth_date, password_hash)
@@ -367,6 +373,15 @@ async function api(request, response, url) {
     const user = requireUser(request, ["client"]);
     return json(response, 200, { drafts: listDraftOrders(user.id) });
   }
+  if (request.method === "GET" && pathname === "/api/client/orders/cancelled") {
+    const user = requireUser(request, ["client"]);
+    return json(response, 200, { orders: listCancelledDraftOrders(user.id) });
+  }
+  const cancelledDraftDetail = pathname.match(/^\/api\/client\/orders\/cancelled\/([^/]+)$/);
+  if (request.method === "GET" && cancelledDraftDetail) {
+    const user = requireUser(request, ["client"]);
+    return json(response, 200, { order: getCancelledDraftOrder(user.id, parseOrderId(cancelledDraftDetail[1])) });
+  }
   if (request.method === "GET" && pathname === "/api/client/orders/confirmed") {
     const user = requireUser(request, ["client"]);
     return json(response, 200, { orders: listClientConfirmedOrders(user.id) });
@@ -429,6 +444,31 @@ async function api(request, response, url) {
     const user = requireUser(request, ["client"]);
     const order = getDraftOrder(user.id, parseOrderId(clientOrderMatch[1]));
     return json(response, 200, { order });
+  }
+  const draftAction = pathname.match(/^\/api\/client\/orders\/([^/]+)\/(destination|cancel-draft)$/);
+  if (draftAction && request.method === "POST") {
+    const user = requireUser(request, ["client"]);
+    const body = await readJson(request);
+    requireUser(request, ["client"]);
+    const order = (draftAction[2] === "destination" ? changeDraftDestination : cancelDraft)(user.id,parseOrderId(draftAction[1]),body);
+    return json(response,200,{order});
+  }
+  const operationalChat=pathname.match(/^\/api\/(client|courier)\/deliveries\/([^/]+)\/chat$/);
+  if (operationalChat && ["GET","POST"].includes(request.method)) {
+    const actor=requireUser(request,[operationalChat[1]]);
+    const body=request.method==="POST"?await readJson(request):undefined;
+    const current=requireUser(request,[operationalChat[1]]);
+    if(current.id!==actor.id) throw badRequest("Sessão alterada.");
+    return json(response,200,{chat:deliveryChat(current,parseDeliveryId(operationalChat[2]),body)});
+  }
+  if (pathname === "/api/client/location-address" && request.method === "POST") {
+    const user=requireUser(request,["client"]);
+    const body=await readJson(request);
+    limitExternalUse("client-reverse",String(user.id));
+    if(!body || Object.keys(body).some(key=>!["latitude","longitude"].includes(key))) throw badRequest("Coordenadas inválidas.");
+    const address=await reverseClientAddress(body.latitude,body.longitude);
+    if(requireUser(request,["client"]).id!==user.id) throw badRequest("Sessão alterada.");
+    return json(response,200,{address});
   }
   const clientOrderItemsMatch = pathname.match(/^\/api\/client\/orders\/([^/]+)\/items$/);
   if (request.method === "PUT" && clientOrderItemsMatch) {
@@ -621,7 +661,7 @@ async function api(request, response, url) {
   if (request.method === "GET" && pathname === "/api/company/products") {
     const user = requireUser(request, ["company"]);
     const rows = db.prepare(`SELECT id, name, description, price_cents AS priceCents,
-                                    unit_weight_kg AS unitWeightKg, is_available AS isAvailable
+                                    unit_weight_kg AS unitWeightKg, is_available AS isAvailable, archived_at AS archivedAt, description
                              FROM products WHERE company_id = ? ORDER BY id DESC`)
       .all(user.companyId).map(mapProduct);
     return json(response, 200, { products: rows });
@@ -668,18 +708,10 @@ async function api(request, response, url) {
   if (request.method === "PATCH" && productPatch) {
     const user = requireCompanyResponsible(request);
     const body = await readJson(request);
-    if (!body || Array.isArray(body) || typeof body !== "object" || typeof body.isAvailable !== "boolean") {
-      throw badRequest("Informe isAvailable como booleano.");
-    }
-    transaction(() => {
-      const result = db.prepare("UPDATE products SET is_available = ? WHERE id = ? AND company_id = ?")
-        .run(body.isAvailable ? 1 : 0, Number(productPatch[1]), user.companyId);
-      if (!result.changes) throw Object.assign(new Error("Produto não encontrado."), { statusCode: 404 });
-      recordCompanyAuditInTransaction(user.companyId, user.id, "product_availability_changed",
-        "product", Number(productPatch[1]), { isAvailable: body.isAvailable });
-    });
-    return json(response, 200, { message: "Disponibilidade atualizada." });
+
+    return json(response,200,editProduct(user.companyId,Number(productPatch[1]),body,user.id));
   }
+
   if (request.method === "GET" && pathname === "/api/company/couriers") {
     const user = requireCompanyResponsible(request);
     const rows = db.prepare(`SELECT u.id, u.full_name AS fullName, u.email, u.cpf, u.phone, u.status,
@@ -690,10 +722,21 @@ async function api(request, response, url) {
       .map((row) => ({ ...row, isOnline: Boolean(row.isOnline) }));
     return json(response, 200, { couriers: rows });
   }
+  const courierVehicle=pathname.match(/^\/api\/company\/couriers\/(\d+)\/vehicle$/);
+  if (courierVehicle && request.method === "PATCH") {
+    const user=requireCompanyResponsible(request); const body=await readJson(request);
+    if(!body || body.vehicleType!=="motorcycle" || Object.keys(body).some(k=>!["vehicleType","vehicleIdentifier","plate","cnh"].includes(k))) throw badRequest("Informe uma motocicleta.");
+    for(const key of ["vehicleIdentifier","plate","cnh"]) if(body[key]!==undefined && (typeof body[key]!=="string" || body[key].length>100)) throw badRequest("Dados do veículo inválidos.");
+    const result=db.prepare(`UPDATE couriers SET vehicle_type='motorcycle',vehicle_identifier=COALESCE(?,vehicle_identifier),plate=COALESCE(?,plate),cnh=COALESCE(?,cnh)
+      WHERE user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=user_id AND u.company_id=?)`).run(body.vehicleIdentifier?.trim()??null,body.plate?.trim().toUpperCase()??null,body.cnh===undefined?null:onlyDigits(body.cnh),Number(courierVehicle[1]),user.companyId);
+    if(!result.changes) throw Object.assign(new Error("Motoboy não encontrado."),{statusCode:404});
+    return json(response,200,{message:"Veículo atualizado."});
+  }
   if (request.method === "POST" && pathname === "/api/company/couriers") {
     const user = requireCompanyResponsible(request);
     const body = await readJson(request);
     requireFields(body, ["fullName", "email", "cpf", "phone", "vehicleType", "password"]);
+    if (body.vehicleType !== "motorcycle") throw badRequest("O veículo deve ser uma motocicleta.");
     assertPassword(body.password);
     if (!isValidCpf(body.cpf)) throw Object.assign(new Error("CPF inválido."), { statusCode: 400 });
     if (!isEmail(body.email)) throw Object.assign(new Error("E-mail inválido."), { statusCode: 400 });

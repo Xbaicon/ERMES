@@ -52,14 +52,14 @@
         <div class="dashboard-card" data-company-freight-location>
           <h3>Localização do estabelecimento</h3>
           <p class="form-copy" data-company-location-status>Verificando localização confirmada…</p>
-          <form class="form-grid" data-company-freight-address>
-            <label>CEP<input name="postalCode" autocomplete="postal-code" inputmode="numeric" required></label>
-            <label>Logradouro<input name="street" autocomplete="address-line1" required></label>
-            <label>Número<input name="number" required></label>
-            <label>Complemento<input name="complement" autocomplete="address-line2"></label>
-            <label>Bairro<input name="neighborhood" required></label>
-            <label>Município<input name="city" autocomplete="address-level2" required></label>
-            <label>UF<input name="state" autocomplete="address-level1" minlength="2" maxlength="2" required></label>
+          <form class="form-grid address-form-grid" data-company-freight-address>
+            <div class="form-field postal-field"><label for="company-postal-code">CEP</label><input id="company-postal-code" name="postalCode" autocomplete="postal-code" inputmode="numeric" maxlength="9" required></div>
+            <div class="form-field"><label for="company-street">Logradouro</label><input id="company-street" name="street" autocomplete="address-line1" required></div>
+            <div class="form-field"><label for="company-number">Número</label><input id="company-number" name="number" required></div>
+            <div class="form-field"><label for="company-complement">Complemento</label><input id="company-complement" name="complement" autocomplete="address-line2"></div>
+            <div class="form-field"><label for="company-neighborhood">Bairro</label><input id="company-neighborhood" name="neighborhood" required></div>
+            <div class="form-field"><label for="company-city">Município</label><input id="company-city" name="city" autocomplete="address-level2" required></div>
+            <div class="form-field"><label for="company-state">UF</label><input id="company-state" name="state" autocomplete="address-level1" minlength="2" maxlength="2" required></div>
             <button class="button button-dark" type="submit" disabled>Salvar endereço</button>
             <p class="form-copy" data-company-address-message role="status"></p>
           </form>
@@ -125,16 +125,16 @@
       <section class="dashboard-section" data-dashboard-section="company-catalogo" data-company-panel hidden>
         <div class="section-title"><div><h2>Produtos</h2></div></div>
         <div class="dashboard-grid two-columns">
-          <form class="dashboard-card form" data-product-form data-company-admin>
-            <h3>Novo produto</h3>
+          <form class="dashboard-card form product-form-card" data-product-form data-company-admin>
+            <h3 data-product-form-title>Novo produto</h3>
             <div class="form-field"><label for="product-name">Nome</label><input id="product-name" name="name" required /></div>
-            <div class="form-field"><label for="product-description">Descrição</label><input id="product-description" name="description" /></div>
+            <div class="form-field"><label for="product-description">Descrição</label><textarea id="product-description" name="description" rows="4" maxlength="2000"></textarea></div>
             <div class="form-grid">
-              <div class="form-field"><label for="product-price">Preço (R$)</label><input id="product-price" name="price" type="number" min="0" step="0.01" required /></div>
+              <div class="form-field"><label for="product-price">Preço (R$)</label><input id="product-price" name="price" type="text" inputmode="decimal" placeholder="Ex.: 19,80" required /></div>
               <div class="form-field"><label for="product-weight">Peso unitário (kg)</label><input id="product-weight" name="unitWeightKg" type="number" min="0.001" max="12" step="0.001" required /></div>
             </div>
             <div class="form-message" data-product-message hidden></div>
-            <button class="button button-dark" type="submit">Cadastrar produto</button>
+            <div class="form-actions"><button class="button button-dark" type="submit" data-product-submit>Cadastrar produto</button><button class="button button-outline" type="button" data-product-cancel-edit hidden>Cancelar edição</button></div>
           </form>
           <div class="dashboard-card"><h3>Produtos cadastrados</h3><div class="item-list" data-products-list></div></div>
         </div>
@@ -152,7 +152,7 @@
             </div>
             <div class="form-grid">
               <div class="form-field"><label for="courier-phone">Telefone</label><input id="courier-phone" name="phone" data-mask="phone" maxlength="15" required /></div>
-              <div class="form-field"><label for="courier-vehicle">Veículo</label><select id="courier-vehicle" name="vehicleType" required><option value="">Selecione</option><option value="motorcycle">Moto</option><option value="bicycle">Bicicleta</option><option value="car">Carro</option><option value="walking">A pé</option></select></div>
+              <div class="form-field"><label for="courier-vehicle">Veículo</label><select id="courier-vehicle" name="vehicleType" required><option value="">Selecione</option><option value="motorcycle">Moto</option></select></div>
             </div>
             <div class="form-grid">
               <div class="form-field"><label for="courier-plate">Placa/identificação</label><input id="courier-plate" name="plate" /></div>
@@ -326,12 +326,28 @@
             <h3>Pedidos em rascunho</h3>
             <p class="catalog-status" data-client-drafts-status role="status" aria-live="polite">Carregando pedidos em rascunho…</p>
             <div class="catalog-company-list draft-list" data-client-drafts-list aria-label="Pedidos em rascunho"></div>
+            <h3>Pedidos cancelados</h3>
+            <p class="catalog-status" data-cancelled-drafts-status role="status" aria-live="polite"></p>
+            <div class="catalog-company-list draft-list" data-cancelled-drafts-list aria-label="Histórico de Pedidos cancelados"></div>
+            <div class="dashboard-card" data-cancelled-draft-detail hidden></div>
           </div>
           <div class="dashboard-card draft-editor" data-client-draft-detail aria-busy="false" hidden>
             <h3 data-client-draft-title tabindex="-1">Selecione um pedido</h3>
             <p class="form-copy"><strong>Empresa:</strong> <span data-client-draft-company></span></p>
             <p class="form-copy"><strong>Destino preservado:</strong> <span data-client-draft-address></span></p>
             <p class="form-copy"><strong>Destinatário:</strong> <span data-client-draft-recipient></span></p>
+            <details class="draft-destination"><summary>Alterar destino em montagem</summary>
+              <form data-draft-destination-form class="form-grid address-form-grid">
+                <div class="form-field postal-field"><label for="draft-postal-code">CEP</label><input id="draft-postal-code" name="postalCode" inputmode="numeric" maxlength="9" required></div>
+                <div class="form-field"><label for="draft-street">Logradouro</label><input id="draft-street" name="street" required></div>
+                <div class="form-field"><label for="draft-number">Número</label><input id="draft-number" name="number" required></div>
+                <div class="form-field"><label for="draft-complement">Complemento</label><input id="draft-complement" name="complement"></div>
+                <div class="form-field"><label for="draft-neighborhood">Bairro</label><input id="draft-neighborhood" name="neighborhood" required></div>
+                <div class="form-field"><label for="draft-city">Município</label><input id="draft-city" name="city" required></div>
+                <div class="form-field"><label for="draft-state">UF</label><input id="draft-state" name="state" minlength="2" maxlength="2" required></div>
+                <button class="button button-outline" type="submit">Salvar destino</button>
+              </form>
+            </details>
             <p class="catalog-status" data-client-draft-editor-status role="status" aria-live="polite"></p>
             <div class="cart-items" data-client-draft-items></div>
             <div class="cart-totals"><span>Subtotal: <strong data-client-draft-subtotal>R$ 0,00</strong></span><span>Peso total: <strong data-client-draft-weight>0 kg</strong></span></div>
@@ -345,7 +361,10 @@
               <div class="catalog-product-grid" data-client-draft-products></div>
             </div>
             <div class="form-message" data-client-draft-message role="status" aria-live="polite" hidden></div>
-            <button class="button button-dark" type="button" data-client-draft-save disabled>Salvar alterações</button>
+            <div class="form-actions draft-save-actions">
+              <button class="button button-dark" type="button" data-client-draft-save disabled>Salvar alterações</button>
+              <button class="button button-outline" type="button" data-cancel-draft>Cancelar Pedido em montagem</button>
+            </div>
             <button class="button button-outline" type="button" data-client-draft-submit disabled>Enviar para confirmação</button>
           </div>
         </div>
@@ -384,11 +403,17 @@
             <fieldset class="order-choice">
               <legend>Destino</legend>
               <label><input type="radio" name="orderDestinationType" value="default" data-client-destination-type checked /> Usar meu endereço padrão</label>
+              <label><input type="radio" name="orderDestinationType" value="current" data-client-destination-type /> Usar minha localização atual</label>
               <label><input type="radio" name="orderDestinationType" value="manual" data-client-destination-type /> Informar outro endereço</label>
             </fieldset>
+            <div class="order-conditional" data-client-current-location hidden>
+              <p class="form-copy">Autorize a localização no navegador e confira o endereço obtido antes de criar o Pedido.</p>
+              <button class="button button-outline" type="button" data-use-client-location>Obter e conferir endereço</button>
+              <p role="status" data-client-location-message></p>
+            </div>
             <div class="order-conditional" data-client-manual-address hidden>
               <div class="form-grid">
-                <div class="form-field"><label for="order-postal-code">CEP</label><input id="order-postal-code" name="orderPostalCode" data-order-address-field="postalCode" inputmode="numeric" autocomplete="shipping postal-code" maxlength="9" /></div>
+                <div class="form-field postal-field"><label for="order-postal-code">CEP</label><input id="order-postal-code" name="orderPostalCode" data-order-address-field="postalCode" inputmode="numeric" autocomplete="shipping postal-code" maxlength="9" /></div>
                 <div class="form-field"><label for="order-state">Estado (UF)</label><input id="order-state" name="orderState" data-order-address-field="state" autocomplete="shipping address-level1" maxlength="2" /></div>
               </div>
               <div class="form-grid">

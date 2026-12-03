@@ -2,6 +2,7 @@ import { setupClientCatalog } from "./client-cart.js";
 import { setupClientDrafts } from "./client-drafts.js";
 import { setupClientPayments } from "./client-payments.js";
 import { setupCompanyDrafts } from "./company-drafts.js";
+import { setupCompanyProducts } from "./company-products.js";
 import { formatMoney as money, setupDeliveryPanel } from "./delivery-panels.js";
 import { setupOrderChat } from "./order-chat.js";
 import { setupDashboardNavigation } from "./dashboard-navigation.js";
@@ -39,6 +40,7 @@ import { createLocationChooser } from "./freight-location.js";
     element.textContent = String(value || "");
     return element.innerHTML;
   }
+  const escapeAttribute = (value) => escapeHtml(value).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
   function showMessage(element, message, type = "error") {
     element.textContent = message;
@@ -56,26 +58,21 @@ import { createLocationChooser } from "./freight-location.js";
     }));
   }
 
-  async function loadProducts(canAdminister) {
-    const list = document.querySelector("[data-products-list]");
-    const { products } = await api("/api/company/products");
-    list.innerHTML = products.length ? products.map((product) => `
-      <article class="list-item">
-        <div><strong>${escapeHtml(product.name)}</strong><small>${money(product.priceCents)} · ${product.unitWeightKg} kg</small></div>
-        ${canAdminister ? `<button class="status-pill ${product.isAvailable ? "active" : ""}" data-product-id="${product.id}" data-product-available="${product.isAvailable}">${product.isAvailable ? "Disponível" : "Indisponível"}</button>`
-    : `<span class="status-pill ${product.isAvailable ? "active" : ""}">${product.isAvailable ? "Disponível" : "Indisponível"}</span>`}
-      </article>`).join("") : '<p class="empty-copy">Nenhum produto cadastrado.</p>';
-    list.querySelectorAll("[data-product-id]").forEach((button) => button.addEventListener("click", async () => {
-      await api(`/api/company/products/${button.dataset.productId}`, { method: "PATCH", body: JSON.stringify({ isAvailable: button.dataset.productAvailable !== "true" }) });
-      await loadProducts(canAdminister);
-    }));
-  }
-
   async function loadCouriers() {
     const list = document.querySelector("[data-couriers-list]");
     const { couriers } = await api("/api/company/couriers");
     list.innerHTML = couriers.length ? couriers.map((courier) => `
-      <article class="list-item"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(vehicleLabel(courier.vehicleType))} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span></article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
+      <article class="list-item courier-row"><div><strong>${escapeHtml(courier.fullName)}</strong><small>${escapeHtml(vehicleLabel(courier.vehicleType))} · ${escapeHtml(courier.email)}</small></div><span class="status-pill ${courier.isOnline ? "active" : ""}">${courier.isOnline ? "Online" : "Offline"}</span>
+      ${courier.vehicleType !== "motorcycle" ? `<details><summary>Regularizar veículo para motocicleta</summary><form data-courier-vehicle="${courier.id}" class="form courier-vehicle-form">
+      <div class="form-field"><label>Identificação<input name="vehicleIdentifier" maxlength="100" value="${escapeAttribute(courier.vehicleIdentifier || "")}"></label></div>
+      <div class="form-field"><label>Placa<input name="plate" maxlength="100" value="${escapeAttribute(courier.plate || "")}"></label></div>
+      <div class="form-field"><label>CNH<input name="cnh" maxlength="100" value="${escapeAttribute(courier.cnh || "")}"></label></div>
+      <button class="button button-dark" type="submit">Salvar como motocicleta</button><p class="form-copy" role="status"></p></form></details>` : ""}</article>`).join("") : '<p class="empty-copy">Nenhum motoboy vinculado.</p>';
+    list.querySelectorAll("[data-courier-vehicle]").forEach(form=>form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      try{await api(`/api/company/couriers/${form.dataset.courierVehicle}/vehicle`,{method:"PATCH",body:JSON.stringify({...Object.fromEntries(new FormData(form)),vehicleType:"motorcycle"})});await loadCouriers();}
+      catch(error){form.querySelector('[role="status"]').textContent=error.message;}
+    }));
   }
 
   async function loadFreightConfig() {
@@ -151,20 +148,6 @@ import { createLocationChooser } from "./freight-location.js";
         .catch((error) => { status.textContent = error.message; })
         .finally(() => { setAddressReadOnly(false); save.disabled = false; });
     }
-    document.querySelector("[data-product-form]").hidden = !canAdminister;
-    const productForm = document.querySelector("[data-product-form]");
-    if (canAdminister) productForm.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const data = Object.fromEntries(new FormData(productForm));
-      const message = document.querySelector("[data-product-message]");
-      try {
-        await api("/api/company/products", { method: "POST", body: JSON.stringify({ name: data.name, description: data.description, priceCents: Math.round(Number(data.price) * 100), unitWeightKg: Number(data.unitWeightKg) }) });
-        productForm.reset();
-        showMessage(message, "Produto cadastrado.", "success");
-        await loadProducts(canAdminister);
-      } catch (error) { showMessage(message, error.message); }
-    });
-
     const courierForm = document.querySelector("[data-courier-form]");
     if (canAdminister) courierForm.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -201,7 +184,7 @@ import { createLocationChooser } from "./freight-location.js";
       } catch (error) { showMessage(message, error.message); }
     });
     await Promise.all([
-      loadProducts(canAdminister),
+      setupCompanyProducts({ api, escapeHtml, money, showMessage, canAdminister }),
       ...(canAdminister ? [loadCouriers(), loadFreightConfig(), loadCompanyUsers()] : []),
       setupCompanyDrafts({ api, money, escapeHtml, showMessage }),
       setupDeliveryPanel({ role: "company", user, api, escapeHtml, showMessage, money }),
