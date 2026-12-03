@@ -16,7 +16,8 @@ export function deliveryChat(actor,id,body) {
       db.prepare('INSERT INTO delivery_chat_messages(delivery_id,assignment_id,sender_id,content) VALUES(?,?,?,?)').run(id,assignment.id,actor.id,body.message.trim());
     }
     const messages=db.prepare(`SELECT m.id,m.assignment_id AS assignmentId,m.sender_id AS senderId,
-      m.content AS message,m.created_at AS sentAt FROM delivery_chat_messages m
+      u.full_name AS senderName,u.role AS senderRole,m.content AS message,m.created_at AS sentAt
+      FROM delivery_chat_messages m JOIN users u ON u.id=m.sender_id
       WHERE m.delivery_id=? ${actor.role==='courier'?'AND m.assignment_id=?':''} ORDER BY m.id`).all(...(actor.role==='courier'?[id,assignment?.id??0]:[id]));
     return {deliveryId:id,assignmentId:assignment?.id??null,readOnly:!writable,messages};
   });

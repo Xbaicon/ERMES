@@ -1417,6 +1417,9 @@ consultas demoradas enquanto aguarda a resposta.
   `{assignmentId,message}` (1–2000 caracteres após trim). ID da atribuição é o
   evento de aceite. Cliente consulta suas atribuições anteriores; motoboy consulta
   apenas a atribuição vigente enquanto autorizado. Mensagens são imutáveis.
+  Cada mensagem inclui `senderName` e `senderRole`, obtidos do usuário persistido
+  pelo servidor. A interface interpreta `sentAt` UTC e apresenta o horário em
+  `America/Sao_Paulo`; nenhum timestamp histórico é regravado.
 - `POST /api/client/location-address`: cliente autenticado, `{latitude,longitude}`;
   retorna endereço cadastral sugerido por reversa. Não confirma localização nem
   produz cotação. O fluxo posterior normal de confirmação e frete é obrigatório.

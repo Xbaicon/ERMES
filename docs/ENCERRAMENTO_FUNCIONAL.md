@@ -72,7 +72,7 @@ atribuídos novos IDs aos requisitos históricos.
 
 Os critérios têm implementação no working tree. CA-C-007 permanece limitado ao diagnóstico, sem flexibilização sem evidência. A revisão independente e a aceitação física continuam pendentes. Resultados executados são registrados no relatório da tarefa; não se presume cobertura completa apenas pela existência de testes.
 
-### Correções ENC-001 e ENC-002 para revisão focada
+### Correções ENC-001 e ENC-002 publicadas
 
 - ENC-001: a lista de montagem exclui o Pedido cancelado, enquanto consultas
   históricas separadas permitem ao cliente proprietário ver o detalhe, o estado
@@ -86,7 +86,28 @@ Os critérios têm implementação no working tree. CA-C-007 permanece limitado 
 Testes direcionados cobrem consulta autorizada após cancelamento, isolamento,
 persistência após reabertura do banco, produtos arquivados ou indisponíveis entre
 envio e confirmação, confirmação disponível, recusa e ausência de financeiro e
-Entrega após rejeição. A aprovação da revisão focada permanece pendente.
+Entrega após rejeição. A revisão focada aprovou as duas correções, publicadas no
+commit `a8fd44c660acd99b36674845a7a5550a431a16d3`.
+
+### MEL-019 — acabamento final da interface
+
+O acabamento visual reutiliza os componentes dos painéis e permanece limitado
+aos campos de endereço, produtos, seleção de destino, veículos e chat da Entrega.
+Os formulários de frete e alteração de destino têm campos dimensionados e CEP com
+ação alinhada. O cancelamento em montagem aparece junto ao salvamento dos itens.
+
+No painel empresarial, a listagem habitual omite produtos arquivados, mas conserva
+os indisponíveis e não altera os registros, snapshots ou a API. O formulário
+existente alterna entre cadastro e edição, com cancelamento explícito de edição.
+Preços são apresentados em reais; a interface converte exatamente para centavos
+antes de enviar os contratos atuais. A regularização de veículo só aparece para
+registros legados incompatíveis com motocicleta.
+
+O cliente escolhe uma de três opções circulares de destino. A opção de localização
+atual exige ação explícita, oferece conferência do endereço e descarta respostas
+obsoletas. O chat da Entrega exibe o nome do autor persistido no servidor, distingue
+enviadas e recebidas e converte o horário UTC para `America/Sao_Paulo` sem regravar
+o histórico. A revisão independente desta rodada ainda está pendente.
 
 ## Postergações e limites
 

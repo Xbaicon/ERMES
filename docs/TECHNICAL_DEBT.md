@@ -59,3 +59,9 @@ após o relato de persistência normal do endereço. MEL-016 conserva a proteç�
 geográfica enquanto não houver evidência para flexibilização segura. O fluxo
 principal com provedores reais foi relatado pelo desenvolvedor; essa evidência é
 separada dos testes simulados e não comprova todos os endereços residenciais.
+
+MEL-019 trata o acabamento visual identificado na validação prática do incremento
+de encerramento funcional. A apresentação de preços em reais, do nome autorizado
+do autor do chat e do horário de Brasília não modifica os dados históricos nem
+os contratos financeiros. A revisão independente desse acabamento permanece
+pendente; MEL-014 e DT-006 conservam suas ressalvas anteriores.

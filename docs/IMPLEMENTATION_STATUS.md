@@ -322,19 +322,27 @@ necessários teste real da chave configurada pela equipe, aferição de endereç
 ambíguos, cotas e provedor no computador afetado, navegador móvel e validação
 física. A aprovação final de MEL-005 e FRONT-01 não foi antecipada por esta nota.
 
-## Estado atual — incremento de encerramento funcional em revisão
+## Estado do incremento de encerramento funcional
 
 As referências anteriores a frete/completude aguardando integração são registros
 históricos: PR #45 foi integrada em ae1f4657693e377597fdc726a932ceb75a1f67d7.
 `ENCERRAMENTO_FUNCIONAL.md` formaliza o incremento autorizado, sem Baseline 0.4.
 
-Implementações no working tree: restrição de novos veículos a motocicletas,
+O incremento foi publicado na branch `feat/encerramento-funcional` no commit
+`a8fd44c660acd99b36674845a7a5550a431a16d3`, após revisão focada de
+ENC-001 e ENC-002. As implementações incluem restrição de novos veículos a motocicletas,
 edição/arquivamento de produtos, consulta postal sucessiva, edição versionada do
 destino, cancelamento em montagem, chat por atribuição nos painéis da Entrega,
 validação de data e assistência por localização pontual do cliente. Alterações
 financeiras e geográficas seguem as proteções anteriores. A aprovação independente
 não foi antecipada. MEL-016 conserva os critérios existentes enquanto faltam
 casos suficientes para uma simplificação comprovadamente segura.
+
+MEL-019 acrescenta acabamento dos formulários, preços em reais na interface,
+ocultação visual de produtos arquivados, seleção circular de destino, formulário
+único de cadastro/edição, regularização visual de veículo legado e apresentação
+do autor e horário de Brasília no chat da Entrega. A revisão independente da
+MEL-019 ainda está pendente.
 
 Validação física HTTPS (MEL-014) permanece pendente. MEL-015 está descartada.
 Administrador global, recuperação de senha, promoções, PWA, push, aplicativo

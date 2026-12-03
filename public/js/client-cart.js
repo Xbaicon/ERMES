@@ -108,6 +108,8 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   const clearButton = document.querySelector("[data-client-cart-clear]");
   const submitButton = document.querySelector("[data-client-cart-submit]");
   const destinationTypes = [...document.querySelectorAll("[data-client-destination-type]")];
+  const currentLocation = document.querySelector("[data-client-current-location]");
+  const currentLocationButton = document.querySelector("[data-use-client-location]");
   const manualAddress = document.querySelector("[data-client-manual-address]");
   const addressFields = [...document.querySelectorAll("[data-order-address-field]")];
   bindPostalLookup(manualAddress, { api,
@@ -136,33 +138,57 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     `${value.city} - ${value.state}`,
     `CEP ${value.postalCode}`,
   ].filter(Boolean).join(" • ");
-  let locationRevision=0;
-  const locationStatus=document.querySelector("[data-client-location-message]");
-  [...addressFields,...destinationTypes].forEach(input=>input.addEventListener("input",()=>{locationRevision++;}));
-  document.addEventListener("ermes:logout",()=>{locationRevision++;});
-  document.querySelector("[data-use-client-location]")?.addEventListener("click",async () => {
-    const revision=++locationRevision;
-    if(!window.isSecureContext || !navigator.geolocation){locationStatus.textContent="A localização exige HTTPS e suporte do navegador. Use o endereço padrão ou preencha manualmente.";return;}
-    locationStatus.textContent="Aguardando sua permissão para localizar o endereço…";
-    try {
-      const position=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{timeout:15000,maximumAge:0}));
-      if(revision!==locationRevision || sessionEnded)return;
-      const {address}=await api("/api/client/location-address",{method:"POST",body:JSON.stringify({latitude:position.coords.latitude,longitude:position.coords.longitude})});
-      if(revision!==locationRevision || sessionEnded)return;
-      const manual=destinationTypes.find(input=>input.value==="manual");manual.checked=true;manual.dispatchEvent(new Event("change",{bubbles:true}));
-      for(const input of addressFields){input.value=address[input.dataset.orderAddressField]||"";input.dispatchEvent(new Event("input",{bubbles:true}));}
-      locationStatus.textContent="Confira e complete o endereço. A localização definitiva e o frete serão confirmados no Pedido.";
-    }catch(error){if(revision===locationRevision && !sessionEnded)locationStatus.textContent="Não foi possível obter o endereço. Use o endereço padrão ou preencha manualmente.";}
-  });
   const selectedValue = (inputs) => inputs.find(({ checked }) => checked)?.value;
   const manualAddressValue = () => Object.fromEntries(addressFields.map((input) => [
     input.dataset.orderAddressField, input.value,
   ]));
+  let locationRevision = 0;
+  let locationPendingRevision = null;
+  let currentAddressReady = false;
+  let previousDestinationType = selectedValue(destinationTypes);
+  let manualAddressDraft = manualAddressValue();
+  const locationStatus = document.querySelector("[data-client-location-message]");
+  addressFields.forEach((input) => input.addEventListener("input", () => { locationRevision++; }));
+  document.addEventListener("ermes:logout", () => { locationRevision++; locationPendingRevision = null; });
+  currentLocationButton?.addEventListener("click", async () => {
+    if (sessionEnded || selectedValue(destinationTypes) !== "current" || locationPendingRevision !== null) return;
+    const revision = ++locationRevision;
+    if (!window.isSecureContext || !navigator.geolocation) {
+      locationStatus.textContent = "A localização exige HTTPS e suporte do navegador. Use o endereço padrão ou preencha manualmente.";
+      return;
+    }
+    locationPendingRevision = revision;
+    currentLocationButton.disabled = true;
+    locationStatus.textContent = "Aguardando sua permissão para localizar o endereço…";
+    try {
+      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
+        { timeout: 15000, maximumAge: 0 }));
+      if (revision !== locationRevision || selectedValue(destinationTypes) !== "current" || sessionEnded) return;
+      const { address } = await api("/api/client/location-address", { method: "POST", body: JSON.stringify({
+        latitude: position.coords.latitude, longitude: position.coords.longitude,
+      }) });
+      if (revision !== locationRevision || selectedValue(destinationTypes) !== "current" || sessionEnded) return;
+      for (const input of addressFields) {
+        input.value = address[input.dataset.orderAddressField] || "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      currentAddressReady = true;
+      locationStatus.textContent = "Confira e complete o endereço. A localização definitiva e o frete serão confirmados no Pedido.";
+      renderCart();
+    } catch {
+      if (revision === locationRevision && selectedValue(destinationTypes) === "current" && !sessionEnded) {
+        locationStatus.textContent = "Não foi possível obter o endereço. Use o endereço padrão ou preencha manualmente.";
+      }
+    } finally {
+      if (locationPendingRevision === revision) locationPendingRevision = null;
+      if (!sessionEnded) renderCart();
+    }
+  });
   const orderOptions = () => {
     const destinationType = selectedValue(destinationTypes);
     const recipientType = selectedValue(recipientTypes);
     return {
-      destination: destinationType === "manual"
+      destination: destinationType === "manual" || destinationType === "current"
         ? { type: "manual", address: manualAddressValue() }
         : { type: "default" },
       recipient: recipientType === "other"
@@ -171,6 +197,7 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     };
   };
   const destinationIsValid = (options) => {
+    if (selectedValue(destinationTypes) === "current" && !currentAddressReady) return false;
     if (options.destination.type === "default" && !defaultAddress) return false;
     if (options.destination.type === "manual") {
       const required = ["postalCode", "state", "city", "neighborhood", "street", "number"];
@@ -188,9 +215,13 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
   };
   const renderOrderOptions = () => {
     const options = orderOptions();
-    const usesManualAddress = options.destination.type === "manual";
+    const destinationType = selectedValue(destinationTypes);
+    const usesCurrentAddress = destinationType === "current";
+    const usesManualAddress = destinationType === "manual" || (usesCurrentAddress && currentAddressReady);
     const usesOtherRecipient = options.recipient.type === "other";
     manualAddress.hidden = !usesManualAddress;
+    currentLocation.hidden = !usesCurrentAddress;
+    currentLocationButton.disabled = sessionEnded || submitter.pending || locationPendingRevision !== null;
     otherRecipient.hidden = !usesOtherRecipient;
     for (const input of addressFields) {
       input.required = usesManualAddress && input.dataset.orderAddressField !== "complement";
@@ -200,7 +231,9 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     recipientName.disabled = submitter.pending;
     destinationTypes.forEach((input) => { input.disabled = submitter.pending; });
     recipientTypes.forEach((input) => { input.disabled = submitter.pending; });
-    if (usesManualAddress) {
+    if (usesCurrentAddress && !currentAddressReady) {
+      destinationSummary.textContent = "Obtenha e confira o endereço da localização atual.";
+    } else if (usesManualAddress) {
       const value = options.destination.address;
       destinationSummary.textContent = destinationIsValid(options)
         ? formatAddress({ ...value, postalCode: value.postalCode.replace(/\D/g, ""), state: value.state.trim().toUpperCase() })
@@ -357,9 +390,22 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
     cartMessage.hidden = true;
     renderCart();
   });
-  for (const input of [...destinationTypes, ...recipientTypes]) {
-    input.addEventListener("change", renderCart);
+  for (const input of destinationTypes) {
+    input.addEventListener("change", () => {
+      const next = selectedValue(destinationTypes);
+      if (previousDestinationType === "manual") manualAddressDraft = manualAddressValue();
+      if (next === "manual" && previousDestinationType !== "manual") {
+        for (const field of addressFields) field.value = manualAddressDraft[field.dataset.orderAddressField] || "";
+      }
+      locationRevision++;
+      locationPendingRevision = null;
+      currentAddressReady = false;
+      locationStatus.textContent = "";
+      previousDestinationType = next;
+      renderCart();
+    });
   }
+  for (const input of recipientTypes) input.addEventListener("change", renderCart);
   for (const input of [...addressFields, recipientName]) {
     input.addEventListener("input", renderCart);
   }
@@ -384,6 +430,8 @@ export async function setupClientCatalog({ api, money, escapeHtml, showMessage, 
       const options = orderOptions();
       showMessage(cartMessage, options.destination.type === "default" && !defaultAddress
         ? "Cadastre um endereço padrão ou escolha informar outro endereço."
+        : selectedValue(destinationTypes) === "current" && !currentAddressReady
+          ? "Obtenha e confira o endereço da localização atual antes de criar o Pedido."
         : "Revise o destino e o destinatário antes de criar o pedido.");
       return;
     }
