@@ -63,8 +63,16 @@ separada dos testes simulados e não comprova todos os endereços residenciais.
 MEL-019 trata o acabamento visual identificado na validação prática do incremento
 de encerramento funcional. A apresentação de preços em reais, do nome autorizado
 do autor do chat e do horário de Brasília não modifica os dados históricos nem
-os contratos financeiros. A revisão independente desse acabamento permanece
-pendente; MEL-014 e DT-006 conservam suas ressalvas anteriores.
+os contratos financeiros. A implementação foi aprovada em revisão independente
+focada e publicada na branch; a homologação prática permanece pendente. O
+responsável autorizou prosseguir para a migração técnica sem considerar essa
+homologação aprovada. MEL-014 e DT-006 conservam suas ressalvas anteriores.
+
+No ambiente institucional do SENAI houve dificuldade de acesso ao provedor
+cartográfico, inclusive fora do ERMES. A causa exata não foi determinada; o
+relato não comprova defeito da aplicação nem valida o provedor nesse ambiente.
+Registrar evidência de rede e navegador em futura homologação, sem inferir causa
+ou encerrar a pendência com base em testes simulados.
 
 ## MEL-016 — investigação adiada após a entrega acadêmica
 

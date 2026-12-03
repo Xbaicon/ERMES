@@ -107,7 +107,15 @@ O cliente escolhe uma de três opções circulares de destino. A opção de loca
 atual exige ação explícita, oferece conferência do endereço e descarta respostas
 obsoletas. O chat da Entrega exibe o nome do autor persistido no servidor, distingue
 enviadas e recebidas e converte o horário UTC para `America/Sao_Paulo` sem regravar
-o histórico. A revisão independente desta rodada ainda está pendente.
+o histórico. A revisão independente focada aprovou a MEL-019, publicada na
+branch em `e240fcb63246b2c02a1d6484d2fc47d35d3abc14`. A homologação
+prática ainda está pendente; a validação em Chromium emulado não a substitui.
+
+O responsável autorizou a preparação da próxima etapa técnica, SQLite → MySQL,
+mantendo a homologação pendente. O escopo funcional será congelado após a
+integração à main; até lá, este registro não declara o merge realizado nem a
+migração iniciada. As limitações cartográficas observadas no SENAI e as
+pendências preservadas estão registradas em `TECHNICAL_DEBT.md`.
 
 ## Postergações e limites
 

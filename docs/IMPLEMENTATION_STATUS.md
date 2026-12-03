@@ -344,9 +344,23 @@ retomada constam em `TECHNICAL_DEBT.md`.
 MEL-019 acrescenta acabamento dos formulários, preços em reais na interface,
 ocultação visual de produtos arquivados, seleção circular de destino, formulário
 único de cadastro/edição, regularização visual de veículo legado e apresentação
-do autor e horário de Brasília no chat da Entrega. A revisão independente da
-MEL-019 ainda está pendente.
+do autor e horário de Brasília no chat da Entrega. A implementação foi publicada
+na branch em `e240fcb63246b2c02a1d6484d2fc47d35d3abc14` e aprovada em
+revisão independente focada, com 620/620 testes completos, 31/31 direcionados,
+verificação estática e smoke em Chromium desktop e mobile emulado. A homologação
+prática da MEL-019 ainda não foi concluída; o smoke não equivale a teste físico.
+
+O responsável pelo projeto autorizou prosseguir para a etapa técnica de migração
+SQLite → MySQL apesar dessa homologação pendente. O escopo funcional será
+congelado **após a integração deste incremento à main**; esta preparação não
+constitui integração nem inicia a migração. Os controles funcionais, financeiros
+e de autorização vigentes permanecem como referência para a regressão futura.
 
 Validação física HTTPS (MEL-014) permanece pendente. MEL-015 está descartada.
+MEL-016 continua pendente e adiada, conforme `TECHNICAL_DEBT.md`; DT-006 mantém
+causa indeterminada. O acesso ao provedor cartográfico apresentou dificuldades
+no ambiente institucional do SENAI, inclusive fora da aplicação; a causa não
+foi determinada e não se atribui o comportamento ao ERMES ou ao provedor.
 Administrador global, recuperação de senha, promoções, PWA, push, aplicativo
-nativo, pagamento real, MySQL e Vercel continuam fora desta etapa.
+nativo, pagamento real e Vercel continuam fora desta etapa. MySQL pertence à
+próxima etapa técnica isolada, ainda não iniciada.
