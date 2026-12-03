@@ -65,3 +65,40 @@ de encerramento funcional. A apresentação de preços em reais, do nome autoriz
 do autor do chat e do horário de Brasília não modifica os dados históricos nem
 os contratos financeiros. A revisão independente desse acabamento permanece
 pendente; MEL-014 e DT-006 conservam suas ressalvas anteriores.
+
+## MEL-016 — investigação adiada após a entrega acadêmica
+
+MEL-016 permanece **pendente**, sem correção nem descarte. O diagnóstico com
+ViaCEP e respostas reais do Geoapify encontrou divergências cadastrais entre
+ViaCEP, OpenAddresses e OpenStreetMap, informações administrativas ausentes ou
+inconsistentes e referências espaciais insuficientes para comprovar a posição
+física de determinados imóveis. `district` repetindo o município não comprova
+o bairro. Um nome de região no campo de estado, sem UF reconhecível, não prova
+nem contradiz por si só a UF cadastral. Houve também candidatos classificados
+como edifício com bounding boxes aparentemente correspondentes a trechos de
+logradouro ou incoerentes com a posição retornada; essas caixas não devem ser
+presumidas como perímetros dos imóveis. Confiança máxima do provedor e
+correspondência textual não constituem prova independente da posição física.
+
+No diagnóstico direto, oito endereços geraram treze consultas Geoapify com HTTP
+200: sete tiveram pelo menos um candidato com logradouro e número
+correspondentes; a classificação final foi um preciso, quatro aproximados e
+três sem candidato aceitável. No diagnóstico reverso, treze pontos geraram
+26 consultas com HTTP 200. Os treze primeiros resultados vieram do
+OpenAddresses com estado regional não interpretável como UF, sem `state_code`
+ou `suburb`, e com `district` igual ao município. Nenhuma das cinco referências
+aproximadas passou na validação reversa com `limit=1`. Em dois pontos, `limit=5`
+revelou referência de rua individualmente aceitável, mas também números
+contraditórios em resultados residenciais mais próximos.
+
+As evidências não demonstram uma correção pequena e segura capaz de recuperar
+um dos três endereços incompatíveis sem ocultar contradições ou enfraquecer a
+vinculação espacial. Permanecem as validações de número, CEP, território,
+proximidade, ajuste do marcador, confirmação visual e cotação autoritativa das
+COR-010, COR-011 e COR-012. A investigação só deve ser retomada com respostas
+detalhadas e anonimizadas que comprovem, para o mesmo imóvel, a ligação espacial
+entre evidências residenciais e territoriais, a semântica dos bounding boxes e
+a ausência de contradições em números ou campos cadastrais; também serão
+necessários testes de regressão, latência, cotas e impacto financeiro. Não há
+aceitação automática baseada apenas em `confidence` ou em resultados adicionais
+da consulta reversa. Os relatórios brutos e os endereços não integram o repositório.

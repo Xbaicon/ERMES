@@ -335,8 +335,11 @@ edição/arquivamento de produtos, consulta postal sucessiva, edição versionad
 destino, cancelamento em montagem, chat por atribuição nos painéis da Entrega,
 validação de data e assistência por localização pontual do cliente. Alterações
 financeiras e geográficas seguem as proteções anteriores. A aprovação independente
-não foi antecipada. MEL-016 conserva os critérios existentes enquanto faltam
-casos suficientes para uma simplificação comprovadamente segura.
+não foi antecipada. A investigação da MEL-016 foi concluída sem evidência de
+correção pequena e segura para os casos rejeitados. A decisão é adiá-la para
+evolução posterior à entrega acadêmica, mantendo-a pendente e preservando os
+critérios atuais de validação. O diagnóstico agregado e as condições para
+retomada constam em `TECHNICAL_DEBT.md`.
 
 MEL-019 acrescenta acabamento dos formulários, preços em reais na interface,
 ocultação visual de produtos arquivados, seleção circular de destino, formulário
