@@ -13,8 +13,11 @@ function admin(sql) {
 }
 
 const extra = ["api.test.js", "closure.test.js", "delivery-attempts.persistence.test.js", "delivery-creation.test.js"];
-const files = (await readdir(new URL("../../tests/", import.meta.url))).filter(
-  name => name.endsWith(".api.test.js") || extra.includes(name)).sort();
+const files = process.argv.slice(2).length ? process.argv.slice(2) : [
+  ...(await readdir(new URL("../../tests/", import.meta.url))).filter(
+    name => name.endsWith(".api.test.js") || extra.includes(name)).sort().map(name => `tests/${name}`),
+  "infra/mysql/corrections.mjs",
+];
 const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0 };
 async function runSuite(file) {
   const database = "ermes_test_" + randomUUID().replaceAll("-", "");
@@ -25,7 +28,7 @@ async function runSuite(file) {
     const env = { ...process.env, ERMES_DB_ENGINE: "mysql", ERMES_MYSQL_DATABASE: database,
       ERMES_MYSQL_HOST: "127.0.0.1", ERMES_MYSQL_USER: "ermes" };
     delete env.MYSQL_ROOT_PASSWORD;
-    const child = spawn(process.execPath, ["--test", "--test-reporter=tap", "tests/" + file],
+    const child = spawn(process.execPath, ["--test", "--test-reporter=tap", file],
       { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", data => { stdout += data; });

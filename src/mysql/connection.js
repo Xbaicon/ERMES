@@ -11,15 +11,25 @@ export function openMysql() {
   let closed = false;
   function command(method, sql, params = []) {
     if (closed) throw new Error("Conexão MySQL encerrada.");
-    Atomics.store(signal, 0, 0);
-    port1.postMessage({ method, sql, params });
-    if (Atomics.wait(signal, 0, 0, 90000) === "timed-out") {
+    const deadline = performance.now() + 90000;
+    function timeout() {
       closed = true;
       port1.close();
       worker.terminate();
       throw new Error("O MySQL não respondeu. Verifique o resultado antes de repetir a operação.");
     }
-    const { value, error } = receiveMessageOnPort(port1).message;
+    Atomics.store(signal, 0, 0);
+    port1.postMessage({ method, sql, params });
+    if (Atomics.wait(signal, 0, 0, 90000) === "timed-out") timeout();
+    let received = receiveMessageOnPort(port1);
+    while (!received) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) timeout();
+      // O sinal do Worker pode chegar antes de a mensagem aparecer na porta.
+      Atomics.wait(signal, 0, 1, Math.min(remaining, 5));
+      received = receiveMessageOnPort(port1);
+    }
+    const { value, error } = received.message;
     if (error) throw Object.assign(new Error(error.message), error);
     return value;
   }

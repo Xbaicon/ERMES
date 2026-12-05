@@ -308,16 +308,18 @@ async function api(request, response, url) {
     }
     const token = newSessionToken();
     const days = body.rememberMe ? 30 : 1;
-    db.prepare("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP").run();
-    db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
-      .run(hashToken(token), user.id, `+${days} days`);
+    transaction(() => {
+      db.prepare("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP").run();
+      db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
+        .run(hashToken(token), user.id, `+${days} days`);
+    });
     const cookie = `ermes_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${days * 86400}${isProduction ? "; Secure" : ""}`;
     return json(response, 200, { user: { id: user.id, companyId: user.company_id, role: user.role,
       companyProfile: user.company_profile, fullName: user.full_name, email: user.email } }, { "Set-Cookie": cookie });
   }
   if (request.method === "POST" && pathname === "/api/auth/logout") {
     const token = parseCookies(request).ermes_session;
-    if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+    if (token) transaction(() => db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token)));
     return json(response, 200, { message: "Sessão encerrada." }, { "Set-Cookie": "ermes_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" });
   }
   if (request.method === "GET" && pathname === "/api/client/companies") {

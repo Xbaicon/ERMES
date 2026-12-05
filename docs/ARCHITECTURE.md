@@ -715,6 +715,8 @@ síncrona das operações e o rollback de todo o comando de negócio. A aplicaç
 serializa as transações de escrita pelo bloqueio de uma linha InnoDB
 (`SELECT ... FOR UPDATE`) até o commit. Essa escolha mantém a semântica de
 `BEGIN IMMEDIATE` para o uso local e limita o paralelismo de escrita.
+Logout e limpeza de sessões expiradas usam esse mesmo bloqueio. Assim, uma
+revogação confirmada não ultrapassa uma gravação de posição ainda em transação.
 
 `src/mysql` contém as tabelas, índices, gatilhos e a função de validação de datas.
 Índices únicos sobre expressões condicionais limitam, entre outros casos, o
@@ -724,7 +726,10 @@ snapshots e evidências conservam sua representação. O driver usa UTC e a coll
 binária `utf8mb4_0900_bin`.
 
 O bootstrap bloqueia a instalação concorrente, registra a versão por checksum e
-retoma uma instalação interrompida. A conta de demonstração tem privilégios no
-banco local para instalar o esquema. A aplicação usa o usuário `ermes`. A
+retoma uma instalação interrompida. Mesmo com a versão marcada como pronta,
+confere a presença das tabelas, índices explícitos, funções e gatilhos esperados;
+se faltar algum objeto, interrompe a inicialização sem reparo automático. A
+conta de demonstração tem privilégios no banco local para instalar o esquema.
+A aplicação usa o usuário `ermes`. A
 regressão cria bancos exclusivos e os descarta ao final. A inicialização com
 SQLite e suas migrações históricas seguem disponíveis para regressão.
