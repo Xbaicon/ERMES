@@ -705,3 +705,26 @@ permissivo e seguro, preservam-se os limites geográficos e de ranking existente
 CEP/número/bairro ausentes devem ser avaliados no diagnóstico junto à evidência
 espacial; não se declara validação universal de endereços residenciais. A sugestão
 reversa do cliente não constitui flexibilização da confirmação autoritativa.
+
+## Persistência local em MySQL 8.4
+
+`npm run start:mysql` seleciona `ERMES_DB_ENGINE=mysql`. O driver de produção
+`mysql2` executa comandos parametrizados em uma sessão por processo. Um worker
+dedicado mantém a conexão para que os serviços existentes conservem a ordem
+síncrona das operações e o rollback de todo o comando de negócio. A aplicação
+serializa as transações de escrita pelo bloqueio de uma linha InnoDB
+(`SELECT ... FOR UPDATE`) até o commit. Essa escolha mantém a semântica de
+`BEGIN IMMEDIATE` para o uso local e limita o paralelismo de escrita.
+
+`src/mysql` contém as tabelas, índices, gatilhos e a função de validação de datas.
+Índices únicos sobre expressões condicionais limitam, entre outros casos, o
+aceite de entregas. Uma proteção no pai cobre regras de exclusão para as quais o
+InnoDB aplica cascata sem disparar os gatilhos dos filhos. Valores textuais de
+snapshots e evidências conservam sua representação. O driver usa UTC e a collation
+binária `utf8mb4_0900_bin`.
+
+O bootstrap bloqueia a instalação concorrente, registra a versão por checksum e
+retoma uma instalação interrompida. A conta de demonstração tem privilégios no
+banco local para instalar o esquema. A aplicação usa o usuário `ermes`. A
+regressão cria bancos exclusivos e os descarta ao final. A inicialização com
+SQLite e suas migrações históricas seguem disponíveis para regressão.

@@ -14,7 +14,7 @@ test("pagamento simulado de pedido confirmado pelo cliente", async (context) => 
   process.env.ERMES_DB_PATH = join(temporaryDirectory, "test.sqlite");
   process.env.NODE_ENV = "development";
   const { server, startServer } = await import(`../src/server.js?client-payment=${Date.now()}`);
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   await startServer(0);
   context.after(async () => {
     await new Promise((resolve) => server.close(resolve));

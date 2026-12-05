@@ -10,7 +10,7 @@ test("criação persistente e idempotente da entrega", async (context) => {
   process.env.NODE_ENV = "production";
 
   const { createDeliveryForEligibleOrder, createDeliveryForEligibleOrderInTransaction } = await import(`../src/delivery-creation.js?test=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   context.after(() => db.close());
 
   const companyId = Number(db.prepare(`INSERT INTO companies (name, cnpj, email)
@@ -243,7 +243,7 @@ test("criação persistente e idempotente da entrega", async (context) => {
     const orderId = createOrder();
     const delivery = createDeliveryForEligibleOrder(orderId);
     assert.throws(() => db.prepare("INSERT INTO deliveries (order_id, status) VALUES (?, 'available')")
-      .run(orderId), /UNIQUE constraint failed: deliveries\.order_id/);
+      .run(orderId), /UNIQUE constraint failed: deliveries\.order_id|Duplicate entry .* for key 'deliveries\.order_id'/);
     assert.equal(storedDelivery(orderId).id, delivery.id);
     assert.equal(storedEvents(delivery.id).length, 1);
   });

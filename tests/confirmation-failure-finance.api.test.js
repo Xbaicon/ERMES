@@ -15,7 +15,7 @@ test("financeiro de confirmation_failed na classificação — Baseline 0.2", as
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?finance=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashPassword } = await import("../src/security.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
   const {
@@ -377,14 +377,14 @@ test("financeiro de confirmation_failed na classificação — Baseline 0.2", as
       VALUES (?, ?, 'payment', 'products', 'client', ?, 2000, 'simulated_payment', ?)`)
       .run(item.orderId, item.delivery.id, client1, `duplicate:${item.orderId}`))],
     ["products valor inválido", (item) => corruptLedger(() => {
-      db.exec("PRAGMA ignore_check_constraints = ON");
+      if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = ON");
       try { db.prepare("UPDATE financial_entries SET amount_cents = -1 WHERE order_id = ? AND component = 'products'").run(item.orderId); }
-      finally { db.exec("PRAGMA ignore_check_constraints = OFF"); }
+      finally { if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = OFF"); }
     })],
     ["pagamento com componente incompatível", (item) => corruptLedger(() => {
-      db.exec("PRAGMA ignore_check_constraints = ON");
+      if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = ON");
       try { db.prepare("UPDATE financial_entries SET component = 'other' WHERE order_id = ? AND component = 'products'").run(item.orderId); }
-      finally { db.exec("PRAGMA ignore_check_constraints = OFF"); }
+      finally { if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = OFF"); }
     })],
     ["frete pagamento duplicado", (item) => corruptLedger(() => db.prepare(`INSERT INTO financial_entries
       (order_id, delivery_id, entry_type, component, party_type, party_user_id, amount_cents, reason, idempotency_key)
@@ -397,6 +397,10 @@ test("financeiro de confirmation_failed na classificação — Baseline 0.2", as
   ]) {
     await context.test(`${label}: erro financeiro preserva classificação e ledger`, async () => {
       const item = await terminal();
+      if (process.env.ERMES_DB_ENGINE === "mysql" && ["products valor inválido", "pagamento com componente incompatível"].includes(label)) {
+        assert.throws(() => mutate(item), { code: "ER_CHECK_CONSTRAINT_VIOLATED" });
+        return;
+      }
       mutate(item);
       await rejectUnchanged(item, label.includes("CLIENTE") ? "CLIENTE" : "SISTEMA");
     });

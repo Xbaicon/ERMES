@@ -1,0 +1,12 @@
+{
+  "name": "ermes-mysql-local",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node setup.mjs",
+    "verify": "node --env-file=.env verify.mjs"
+  },
+  "devDependencies": {
+    "mysql2": "3.26.1"
+  }
+}

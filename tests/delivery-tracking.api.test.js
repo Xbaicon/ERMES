@@ -13,7 +13,7 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?tracking=${Date.now()}`);
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   const { hashToken } = await import("../src/security.js");
   await startServer(0);
   context.after(async () => {
@@ -401,14 +401,15 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
       .run(ids.replacement, concurrent);
     const worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
-      const { DatabaseSync } = require('node:sqlite');
-      const db = new DatabaseSync(workerData.path);
-      db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
+      (async () => {
+      const db = (await import(workerData.moduleUrl)).db;
+      db.exec('BEGIN IMMEDIATE');
       db.prepare("UPDATE deliveries SET status = 'awaiting_pickup' WHERE id = ?").run(workerData.id);
       parentPort.postMessage('locked');
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
       db.exec('COMMIT'); db.close(); parentPort.postMessage('done');
-    `, { eval: true, workerData: { path: process.env.ERMES_DB_PATH, id: concurrent } });
+      })().catch(error => { throw error; });
+    `, { eval: true, workerData: { moduleUrl: new URL("../src/database.js", import.meta.url).href, id: concurrent } });
     try {
       await new Promise((resolve, reject) => {
         worker.on("message", (message) => { if (message === "locked") resolve(); });
@@ -478,7 +479,7 @@ test("rastreamento geográfico: autorização, ciclo, integridade e histórico",
     { ...closed });
     assert.equal(again.db.prepare(`SELECT COUNT(*) AS n FROM delivery_tracking_positions
       WHERE period_id = ?`).get(periodId).n, 1);
-    assert.deepEqual(again.db.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     again.db.close();
     db.prepare("UPDATE deliveries SET status = 'cancelled', courier_id = NULL WHERE id = ?")
       .run(protectedDelivery);

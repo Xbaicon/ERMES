@@ -1,0 +1,21 @@
+DELIMITER $$
+
+CREATE FUNCTION is_canonical_timestamp(stamp LONGTEXT)
+RETURNS BOOLEAN DETERMINISTIC NO SQL SQL SECURITY INVOKER
+BEGIN
+  DECLARE yr INT;
+  DECLARE mon INT;
+  DECLARE dy INT;
+  IF stamp IS NULL OR CHAR_LENGTH(stamp) <> 19 OR
+    stamp NOT REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])-[0-9]{2} ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$' THEN
+    RETURN FALSE;
+  END IF;
+  SET yr = CAST(LEFT(stamp, 4) AS UNSIGNED);
+  SET mon = CAST(SUBSTRING(stamp, 6, 2) AS UNSIGNED);
+  SET dy = CAST(SUBSTRING(stamp, 9, 2) AS UNSIGNED);
+  RETURN dy BETWEEN 1 AND CASE
+    WHEN mon = 2 THEN 28 + (MOD(yr, 4) = 0 AND (MOD(yr, 100) <> 0 OR MOD(yr, 400) = 0))
+    WHEN mon IN (4, 6, 9, 11) THEN 30 ELSE 31 END;
+END$$
+
+DELIMITER ;

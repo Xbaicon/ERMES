@@ -15,7 +15,7 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?finance=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashPassword } = await import("../src/security.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
   const {
@@ -111,7 +111,7 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
   }
   const rawLedger = (item) => {
     const statement = db.prepare("SELECT * FROM financial_entries WHERE order_id = ? ORDER BY id");
-    statement.setReadBigInts(true);
+    if (process.env.ERMES_DB_ENGINE !== "mysql") statement.setReadBigInts(true);
     return statement.all(item.orderId).map((row) => Object.fromEntries(Object.entries(row)
       .map(([name, value]) => [name, typeof value === "bigint" && value <= BigInt(Number.MAX_SAFE_INTEGER)
         ? Number(value) : value])));
@@ -135,10 +135,10 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
     const triggers = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'financial_entries'").all();
     try {
       for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
-      db.exec("PRAGMA ignore_check_constraints = ON");
+      if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = ON");
       work();
     } finally {
-      db.exec("PRAGMA ignore_check_constraints = OFF");
+      if (process.env.ERMES_DB_ENGINE !== "mysql") db.exec("PRAGMA ignore_check_constraints = OFF");
       for (const { sql } of triggers) db.exec(sql);
     }
   }
@@ -280,6 +280,10 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
   ]) {
     await context.test(`reconciliação sem mutação: ${name}`, async () => {
       const item = createDelivery();
+      if (process.env.ERMES_DB_ENGINE === "mysql" && ["valor fracionário", "inteiro inseguro"].includes(name)) {
+        assert.throws(() => mutate(item), { code: "ER_CHECK_CONSTRAINT_VIOLATED" });
+        return;
+      }
       mutate(item);
       await rejectsUnchanged(item);
     });
@@ -331,15 +335,18 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
       const before = snapshot(item);
       const financialBefore = (await detail(item)).financial;
       let attemptedProducts = 0;
-      db.function("observe_product_refund", () => { attemptedProducts++; return 1; });
+      const mysql = process.env.ERMES_DB_ENGINE === "mysql";
+      if (mysql) db.exec("SET @observed_products=0");
+      else db.function("observe_product_refund", () => { attemptedProducts++; return 1; });
       db.exec(`CREATE TRIGGER observe_refund BEFORE INSERT ON financial_entries
         WHEN NEW.entry_type = 'refund' AND NEW.component = 'products'
-        BEGIN SELECT observe_product_refund(); END;
+        BEGIN ${mysql ? "SET @observed_products=@observed_products+1" : "SELECT observe_product_refund()"}; END;
         CREATE TRIGGER fail_refund BEFORE INSERT ON financial_entries
         WHEN NEW.entry_type = 'refund' AND NEW.component = '${component}'
         BEGIN SELECT RAISE(ABORT, 'forced refund failure'); END;`);
       try {
         assert.equal((await cancel(item)).status, 500);
+        if (mysql) attemptedProducts = db.prepare('SELECT @observed_products AS count').get().count;
         if (component === "freight") assert.equal(attemptedProducts, 1);
         assert.deepEqual(snapshot(item), before);
         assert.deepEqual((await detail(item)).financial, financialBefore);
@@ -467,7 +474,7 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
       const { recordPaymentInTransaction } = await import('./src/finance.js');
       recordPaymentInTransaction(db, {id:1,clientId:1,itemsTotalCents:2000,freightTotalCents:101}, 1);
       db.close();
-    `], { cwd: process.cwd(), env: { ...process.env, ERMES_DB_PATH: legacyPath }, encoding: "utf8" });
+    `], { cwd: process.cwd(), env: { ...process.env, ERMES_DB_ENGINE: "sqlite", ERMES_DB_PATH: legacyPath }, encoding: "utf8" });
     assert.equal(seed.status, 0, seed.stderr);
     for (let i = 0; i < 2; i++) {
       const startup = spawnSync(process.execPath, ["--input-type=module", "-e", `
@@ -480,7 +487,7 @@ test("cancelamento pré-coleta financeiro — Baseline 0.2", async (context) => 
         const { clientFinancialSummary } = await import('./src/finance.js');
         assert.throws(() => clientFinancialSummary(db, {id:1,orderId:1,clientId:1,companyId:1,status:'cancelled',returnReason:null}), {code:'FINANCIAL_RECONCILIATION_REQUIRED'});
         db.close();
-      `], { cwd: process.cwd(), env: { ...process.env, ERMES_DB_PATH: legacyPath }, encoding: "utf8" });
+      `], { cwd: process.cwd(), env: { ...process.env, ERMES_DB_ENGINE: "sqlite", ERMES_DB_PATH: legacyPath }, encoding: "utf8" });
       assert.equal(startup.status, 0, startup.stderr);
     }
   });

@@ -57,7 +57,7 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
     }
     throw new Error("Unexpected remote request");
   };
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   const { startServer, server } = await import("../src/server.js");
   const { hashToken } = await import("../src/security.js");
   const { calculateFreightFromRoute, splitNormalFreight } = await import("../src/freight.js");

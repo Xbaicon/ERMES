@@ -30,7 +30,7 @@ test("API do endereço padrão do cliente", async (context) => {
   process.env.NODE_ENV = "development";
 
   const { server, startServer } = await import(`../src/server.js?client-address=${Date.now()}`);
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   await startServer(0);
   context.after(() => new Promise((resolveClose) => server.close(resolveClose)));
   const base = `http://127.0.0.1:${server.address().port}`;

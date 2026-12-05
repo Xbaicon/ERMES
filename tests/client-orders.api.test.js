@@ -13,7 +13,7 @@ test("criação de pedidos draft do cliente", async (context) => {
   process.env.ERMES_DB_PATH = join(mkdtempSync(join(tmpdir(), "ermes-orders-test-")), "test.sqlite");
   process.env.NODE_ENV = "development";
   const { server, startServer } = await import(`../src/server.js?orders=${Date.now()}`);
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   await startServer(0);
   context.after(() => new Promise((resolve) => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;

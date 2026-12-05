@@ -10,7 +10,7 @@ test("ajustes comerciais antes da coleta", async (context) => {
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { startServer, server } = await import("../src/server.js");
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashToken } = await import("../src/security.js");
   const { recordPaymentInTransaction } = await import("../src/finance.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
@@ -149,7 +149,7 @@ test("ajustes comerciais antes da coleta", async (context) => {
     return { order, operation, items };
   }
   function ledger(delivery) {
-    return db.prepare(`SELECT entry_type AS type, component, amount_cents AS amount, reason, idempotency_key AS key
+    return db.prepare(`SELECT entry_type AS type, component, amount_cents AS amount, reason, idempotency_key AS "key"
       FROM financial_entries WHERE order_id = ? ORDER BY id`).all(delivery.orderId).map((row) => ({ ...row }));
   }
   function events(delivery, type) {
@@ -162,7 +162,7 @@ test("ajustes comerciais antes da coleta", async (context) => {
   function corruptLedger(work) {
     const triggers = db.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'financial_entries'").all();
     try {
-      for (const { name } of triggers) db.exec(`DROP TRIGGER "${name}"`);
+      for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
       work();
     } finally {
       for (const { sql } of triggers) db.exec(sql);
@@ -948,7 +948,7 @@ test("ajustes comerciais antes da coleta", async (context) => {
     const legacyCount = withoutValidation();
     assert.ok(legacyCount > 0);
     const statements = `import assert from 'node:assert/strict';
-      import { db } from './src/database.js';
+      import { db } from './tests/fixtures/database.js';
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       assert.ok(db.prepare("SELECT COUNT(*) AS count FROM order_adjustments WHERE state = 'applied'").get().count >= 6);
       db.close();`;

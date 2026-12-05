@@ -132,7 +132,11 @@ export function evolveDeliveryTrackingSchema(database) {
       BEGIN SELECT RAISE(ABORT, 'tracking positions are append-only'); END;
   `);
   // Legacy in-progress deliveries gain a period from bootstrap time onward.
-  // No earlier movement or position is inferred.
+  backfillCurrentTrackingPeriods(database, activeUserCondition);
+}
+
+// No earlier movement or position is inferred.
+export function backfillCurrentTrackingPeriods(database, activeUserCondition = "AND u.status = 'active'") {
   database.prepare(`INSERT INTO delivery_tracking_periods (delivery_id, courier_id, started_at)
     SELECT d.id, d.courier_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     FROM deliveries d JOIN orders o ON o.id = d.order_id

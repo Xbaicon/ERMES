@@ -364,3 +364,12 @@ foi determinada e não se atribui o comportamento ao ERMES ou ao provedor.
 Administrador global, recuperação de senha, promoções, PWA, push, aplicativo
 nativo, pagamento real e Vercel continuam fora desta etapa. MySQL pertence à
 próxima etapa técnica isolada, ainda não iniciada.
+
+## MySQL local de demonstração
+
+A aplicação oferece MySQL 8.4 em InnoDB com `npm run start:mysql`. As rotas usam
+as mesmas regras de negócio dos serviços SQLite. O esquema MySQL mantém índices
+condicionais, chaves estrangeiras, validação de evidências e de valores financeiros.
+O banco local parte de dados de demonstração. A suíte `npm run test:mysql` verifica
+a API e a persistência em bases descartáveis por arquivo de teste. Os registros
+anteriores sobre homologação física e provedores reais continuam aplicáveis.

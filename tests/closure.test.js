@@ -12,7 +12,7 @@ test('datas reais sem idade mínima e sem datas futuras',()=>{
 });
 test('encerramento: snapshots, destino, cancelamento e produtos isolados',async t=>{
   process.env.ERMES_DB_PATH=join(mkdtempSync(join(tmpdir(),'ermes-closure-')),'test.sqlite');process.env.NODE_ENV='development';
-  const {db,seedDevelopmentData}=await import('../src/database.js');seedDevelopmentData();
+  const {db,seedDevelopmentData}=await import('./fixtures/database.js');seedDevelopmentData();
   const {createDraftOrder,changeDraftDestination,cancelDraft,getDraftOrder,submitClientOrder,
     getCancelledDraftOrder,listCancelledDraftOrders,listDraftOrders,confirmCompanyDraftOrder,rejectCompanyOrder}=await import('../src/orders.js');
   const {editProduct}=await import('../src/products.js');
@@ -111,11 +111,21 @@ test('encerramento: snapshots, destino, cancelamento e produtos isolados',async 
     assert.throws(()=>deliveryChat({id:courier,role:'courier'},id),{statusCode:404});
     assert.throws(()=>deliveryChat({id:client,role:'client'},id,{assignmentId:assignment,message:'atrasada'}),{statusCode:409});
   });
-  await t.test('migração repetida e integridade',()=>{
-    const rows=db.prepare('SELECT * FROM products').all();evolveClosureSchema(db);evolveClosureSchema(db);
+  await t.test('migração repetida e integridade',async()=>{
+    const rows=db.prepare('SELECT * FROM products').all();
+    if (process.env.ERMES_DB_ENGINE === "mysql") {
+      for (let pass=0; pass<2; pass++) {
+        const { db: reopened } = await import(`../src/database.js?closure-reopen=${pass}`);
+        try { assert.deepEqual(reopened.prepare('SELECT * FROM products').all(), rows); }
+        finally { reopened.close(); }
+      }
+    } else {
+      evolveClosureSchema(db);evolveClosureSchema(db);
+    }
     assert.deepEqual(db.prepare('SELECT * FROM products').all(),rows);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    if (process.env.ERMES_DB_ENGINE === "mysql") return;
     const reopened = new DatabaseSync(process.env.ERMES_DB_PATH);
     try {
       assert.ok(reopened.prepare('SELECT 1 FROM draft_cancellations LIMIT 1').get());

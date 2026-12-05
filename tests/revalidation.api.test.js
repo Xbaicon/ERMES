@@ -16,7 +16,7 @@ test("impedimento externo e revalidação da Baseline 0.2", async (context) => {
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?deliveries=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashPassword } = await import("../src/security.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
   const { createDeliveryAttemptInTransaction } = await import("../src/delivery-attempts.js");

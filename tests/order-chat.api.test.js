@@ -9,7 +9,7 @@ test("chat por Pedido entre cliente e empresa", async (context) => {
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?chat=${Date.now()}`);
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   const { recordPaymentInTransaction } = await import("../src/finance.js");
   const { hashConfirmationCode, hashPassword } = await import("../src/security.js");
   await startServer(0);
