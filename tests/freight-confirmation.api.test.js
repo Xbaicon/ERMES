@@ -42,7 +42,7 @@ test("confirmação geográfica protege origem, Pedido e simulador", async (t) =
     const distance = from === to ? 0 : Math.abs(Number(from.split(",")[1]) - Number(to.split(",")[1])) > 0.02 ? 4000 : 250;
     return { ok: true, json: async () => ({ results: [{ distance, distance_units: "meters", time: distance * 0.15 }] }) };
   };
-  const { db } = await import("../src/database.js");
+  const { db } = await import("./fixtures/database.js");
   const { hashToken } = await import("../src/security.js");
   const { server, startServer } = await import("../src/server.js");
   await startServer(0);

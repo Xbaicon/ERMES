@@ -308,16 +308,18 @@ async function api(request, response, url) {
     }
     const token = newSessionToken();
     const days = body.rememberMe ? 30 : 1;
-    db.prepare("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP").run();
-    db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
-      .run(hashToken(token), user.id, `+${days} days`);
+    transaction(() => {
+      db.prepare("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP").run();
+      db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', ?))")
+        .run(hashToken(token), user.id, `+${days} days`);
+    });
     const cookie = `ermes_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${days * 86400}${isProduction ? "; Secure" : ""}`;
     return json(response, 200, { user: { id: user.id, companyId: user.company_id, role: user.role,
       companyProfile: user.company_profile, fullName: user.full_name, email: user.email } }, { "Set-Cookie": cookie });
   }
   if (request.method === "POST" && pathname === "/api/auth/logout") {
     const token = parseCookies(request).ermes_session;
-    if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+    if (token) transaction(() => db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token)));
     return json(response, 200, { message: "Sessão encerrada." }, { "Set-Cookie": "ermes_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" });
   }
   if (request.method === "GET" && pathname === "/api/client/companies") {
@@ -874,12 +876,15 @@ const server = createServer(async (request, response) => {
     const sqliteCode = String(error.code || "");
     const sqliteError = sqliteCode === "ERR_SQLITE_ERROR" || sqliteCode.startsWith("SQLITE_");
     const sqliteConflict = sqliteError && /constraint failed/i.test(String(error.message || ""));
-    const duplicateEmail = sqliteConflict && error.message === "UNIQUE constraint failed: users.email";
-    const status = sqliteConflict ? 409 : Number(error.statusCode || 500);
+    const mysqlConflict = ["ER_DUP_ENTRY", "ER_NO_REFERENCED_ROW_2", "ER_ROW_IS_REFERENCED_2",
+      "ER_CHECK_CONSTRAINT_VIOLATED"].includes(error.code);
+    const duplicateEmail = (sqliteConflict && error.message === "UNIQUE constraint failed: users.email")
+      || (error.code === "ER_DUP_ENTRY" && error.message.endsWith("users.email'"));
+    const status = sqliteConflict || mysqlConflict ? 409 : Number(error.statusCode || 500);
     if (status >= 500 && !(error instanceof FreightServiceError)) console.error(error);
     const message = error instanceof FreightServiceError ? error.message : status >= 500 ? "Erro interno."
       : duplicateEmail ? duplicateEmailMessage
-        : sqliteConflict ? "Já existe um cadastro com esses dados."
+        : sqliteConflict || mysqlConflict ? "Já existe um cadastro com esses dados."
           : error.message || "Erro interno.";
     json(response, status, { error: message });
   }

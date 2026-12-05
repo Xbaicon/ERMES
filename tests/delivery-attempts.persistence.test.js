@@ -26,24 +26,24 @@ test("TentativaEntrega persiste após fechar e reabrir o banco", async () => {
     VALUES (1, 1, 1, 2, 'active', '2026-11-04 10:00:00')`).run();
   assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
     (delivery_id, attempt_number, courier_id, status)
-    VALUES (1, 0, 2, 'active')`).run(), /CHECK constraint failed/);
+    VALUES (1, 0, 2, 'active')`).run(), /CHECK constraint failed|Check constraint .* is violated/i);
   assert.throws(() => db.prepare(`UPDATE delivery_attempts SET invalid_code_attempts = 4
-    WHERE id = 1`).run(), /CHECK constraint failed/);
+    WHERE id = 1`).run(), /CHECK constraint failed|Check constraint .* is violated/i);
   assert.throws(() => db.prepare(`UPDATE delivery_attempts SET invalid_code_attempts = 1.5
-    WHERE id = 1`).run(), /CHECK constraint failed/);
+    WHERE id = 1`).run(), /CHECK constraint failed|Check constraint .* is violated/i);
   assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
     (delivery_id, attempt_number, courier_id, status)
-    VALUES (1, 2, 2, 'unknown')`).run(), /CHECK constraint failed/);
+    VALUES (1, 2, 2, 'unknown')`).run(), /CHECK constraint failed|Check constraint .* is violated/i);
   assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
     (delivery_id, attempt_number, courier_id, status, ended_at, end_nature)
     VALUES (1, 2, 2, 'closed_unsuccessfully', CURRENT_TIMESTAMP, 'terminal')`).run(),
-  /CHECK constraint failed/);
+  /CHECK constraint failed|Check constraint .* is violated/i);
   assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
     (delivery_id, attempt_number, courier_id, status, ended_at)
-    VALUES (1, 1, 2, 'completed', CURRENT_TIMESTAMP)`).run(), /UNIQUE constraint failed/);
+    VALUES (1, 1, 2, 'completed', CURRENT_TIMESTAMP)`).run(), /UNIQUE constraint failed|Duplicate entry/);
   assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
     (delivery_id, attempt_number, courier_id, status)
-    VALUES (999, 1, 2, 'active')`).run(), /FOREIGN KEY constraint failed/);
+    VALUES (999, 1, 2, 'active')`).run(), /FOREIGN KEY constraint failed|foreign key constraint fails/i);
   db.close();
 
   const { db: reopened } = await import(`../src/database.js?attempt-persistence-reopen=${Date.now()}`);

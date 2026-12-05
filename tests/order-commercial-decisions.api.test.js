@@ -10,7 +10,7 @@ test('submissão versionada e decisão comercial empresarial', async (t) => {
   process.env.ERMES_DB_PATH = join(directory, 'test.sqlite');
   process.env.NODE_ENV = 'development';
   const { server, startServer } = await import('../src/server.js');
-  const { db } = await import('../src/database.js');
+  const { db } = await import('./fixtures/database.js');
   await startServer(0);
   t.after(async () => {
     await new Promise(resolve => server.close(resolve)); db.close();
@@ -152,7 +152,7 @@ test('submissão versionada e decisão comercial empresarial', async (t) => {
     const id = await create(), before = snapshot(id);
     for (let i = 0; i < 2; i++) {
       const result = spawnSync(process.execPath, ['--input-type=module', '-e',
-        "import { db } from './src/database.js'; console.log(JSON.stringify(db.prepare('PRAGMA foreign_key_check').all())); db.close();"],
+        "import { db } from './tests/fixtures/database.js'; console.log(JSON.stringify(db.prepare('PRAGMA foreign_key_check').all())); db.close();"],
       { cwd: process.cwd(), env: process.env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr); assert.equal(result.stdout.trim(), '[]');
       assert.deepEqual(snapshot(id), before);

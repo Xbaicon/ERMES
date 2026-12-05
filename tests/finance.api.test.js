@@ -14,7 +14,7 @@ test("financeiro, reembolsos e distribuições da Baseline 0.1", async (context)
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?finance=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashPassword } = await import("../src/security.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
   const {
@@ -811,7 +811,7 @@ test("financeiro, reembolsos e distribuições da Baseline 0.1", async (context)
        amount_cents, reason, idempotency_key)
       VALUES (?, ?, 'refund', 'products', 'client', ?, 1.5, 'product_unavailable', ?)`)
       .run(item.orderId, item.delivery.id, client1, `invalid:float:${item.orderId}`),
-    /safe integer|CHECK constraint/);
+    /safe integer|CHECK constraint/i);
     assert.throws(() => db.prepare(`INSERT INTO financial_entries
       (order_id, delivery_id, entry_type, component, party_type, party_user_id,
        amount_cents, reason, idempotency_key)
@@ -823,7 +823,7 @@ test("financeiro, reembolsos e distribuições da Baseline 0.1", async (context)
        amount_cents, reason, idempotency_key)
       VALUES (?, ?, 'distribution', 'products', 'courier', ?, 1, 'delivery_completed', ?)`)
       .run(item.orderId, item.delivery.id, courier1, `invalid:component:${item.orderId}`),
-    /invalid financial entry kind|distribution beneficiary|CHECK constraint/);
+    /invalid financial entry kind|distribution beneficiary|CHECK constraint/i);
 
     const other = createDelivery({ freightCents: 1000 });
     assert.throws(() => db.prepare(`INSERT INTO financial_entries

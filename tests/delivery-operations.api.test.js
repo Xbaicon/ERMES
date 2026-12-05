@@ -1,4 +1,6 @@
 import test from "node:test";
+import { once } from "node:events";
+import { Worker } from "node:worker_threads";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +16,7 @@ test("acompanhamento operacional completo de entregas", async (context) => {
   process.env.ERMES_DB_PATH = join(directory, "test.sqlite");
   process.env.NODE_ENV = "production";
   const { server, startServer } = await import(`../src/server.js?deliveries=${Date.now()}`);
-  const { db, transaction } = await import("../src/database.js");
+  const { db, transaction } = await import("./fixtures/database.js");
   const { hashPassword } = await import("../src/security.js");
   const { createDeliveryForEligibleOrderInTransaction } = await import("../src/delivery-creation.js");
   const { createDeliveryAttemptInTransaction } = await import("../src/delivery-attempts.js");
@@ -208,11 +210,19 @@ test("acompanhamento operacional completo de entregas", async (context) => {
     const item = createDelivery();
     assert.equal((await post(cookies.offline, item.delivery.id, "accept")).status, 409);
     assert.equal((await post(cookies.otherCourier, item.delivery.id, "accept")).status, 404);
-    const responses = await Promise.all([
-      post(cookies.courier1, item.delivery.id, "accept"),
-      post(cookies.courier2, item.delivery.id, "accept"),
-    ]);
-    assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+    const otherServer = new Worker(new URL("./fixtures/independent-server.js", import.meta.url));
+    try {
+      const [port] = await once(otherServer, "message");
+      const responses = await Promise.all([
+        post(cookies.courier1, item.delivery.id, "accept"),
+        fetch(`http://127.0.0.1:${port}/api/courier/deliveries/${item.delivery.id}/accept`, {
+          method: "POST", headers: { Cookie: cookies.courier2, "Content-Type": "application/json" }, body: "{}",
+        }),
+      ]);
+      assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+    } finally {
+      await otherServer.terminate();
+    }
     const stored = db.prepare("SELECT courier_id AS courierId, status FROM deliveries WHERE id = ?").get(item.delivery.id);
     assert.ok([courier1, courier2].includes(stored.courierId));
     assert.equal(stored.status, "heading_to_pickup");
@@ -466,7 +476,7 @@ test("acompanhamento operacional completo de entregas", async (context) => {
     }
     assert.throws(() => db.prepare(`INSERT INTO delivery_attempts
       (delivery_id, attempt_number, courier_id, status) VALUES (?, 2, ?, 'active')`)
-      .run(first.delivery.id, courier1), /UNIQUE constraint failed/);
+      .run(first.delivery.id, courier1), /UNIQUE constraint failed|Duplicate entry/);
     await post(cookies.courier1, first.delivery.id, "arrive-destination");
     await post(cookies.courier1, first.delivery.id, "confirm", { code: first.confirmationCode });
 
@@ -1029,12 +1039,10 @@ test("acompanhamento operacional completo de entregas", async (context) => {
       assert.equal((await request(`/api/company/deliveries/${item.delivery.id}/confirm-return`, {
         cookie: cookies.company1, method: "POST", body: {},
       })).status, 200);
-      db.exec("SAVEPOINT ambiguous_legacy_confirmation");
+      const saved = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('delivery_occurrences_report_immutable','delivery_occurrences_delete_forbidden')").all();
+      for (const trigger of saved) db.exec(`DROP TRIGGER ${trigger.name}`);
+      db.exec("BEGIN IMMEDIATE");
       try {
-        // Simula banco legado inconsistente apenas dentro do savepoint; restaura
-        // dados e triggers no finally, sem alterar as proteções do fluxo normal.
-        db.exec(`DROP TRIGGER delivery_occurrences_report_immutable;
-          DROP TRIGGER delivery_occurrences_delete_forbidden;`);
         if (mutation.startsWith("DELETE FROM delivery_attempts")) {
           db.prepare("DELETE FROM delivery_occurrences WHERE delivery_id = ?").run(item.delivery.id);
         }
@@ -1051,7 +1059,8 @@ test("acompanhamento operacional completo de entregas", async (context) => {
         assert.equal(createDeliveryForEligibleOrderInTransaction(item.delivery.orderId)
           .delivery.officialStatus, null, mutation);
       } finally {
-        db.exec("ROLLBACK TO ambiguous_legacy_confirmation; RELEASE ambiguous_legacy_confirmation");
+        db.exec("ROLLBACK");
+        for (const trigger of saved) db.exec(trigger.sql);
       }
       assert.deepEqual(db.prepare("SELECT * FROM financial_entries ORDER BY id").all(), ledger);
     }
@@ -1091,7 +1100,7 @@ test("acompanhamento operacional completo de entregas", async (context) => {
       ["retorno reportado no futuro", (id) => db.prepare("UPDATE delivery_events SET occurred_at=datetime('now','+1 day') WHERE delivery_id=? AND event_type='return_reported'").run(id)],
       ["retorno anterior à falha", (id) => db.prepare("UPDATE delivery_events SET occurred_at='2000-01-01 00:00:00' WHERE delivery_id=? AND event_type='return_reported'").run(id)],
       ["chegada posterior às validações", (id) => db.prepare("UPDATE delivery_events SET occurred_at=datetime('now','+1 day') WHERE delivery_id=? AND event_type='courier_arrived_at_destination'").run(id)],
-      ["primeiro erro posterior ao segundo", (id) => db.prepare("UPDATE delivery_events SET occurred_at=datetime('now','+1 day') WHERE delivery_id=? AND event_type='confirmation_code_invalid' AND id=(SELECT MIN(id) FROM delivery_events WHERE delivery_id=? AND event_type='confirmation_code_invalid')").run(id,id)],
+      ["primeiro erro posterior ao segundo", (id) => db.prepare("UPDATE delivery_events SET occurred_at=datetime('now','+1 day') WHERE delivery_id=? AND event_type='confirmation_code_invalid' AND id=(SELECT first_id FROM (SELECT MIN(id) AS first_id FROM delivery_events WHERE delivery_id=? AND event_type='confirmation_code_invalid') first_error)").run(id,id)],
       ["falha anterior aos erros", (id) => db.prepare("UPDATE delivery_events SET occurred_at='2000-01-01 00:00:00' WHERE delivery_id=? AND event_type='confirmation_failed'").run(id)],
       ["timestamp impossível", (id) => db.prepare("UPDATE delivery_events SET occurred_at='2026-02-30 10:00:00' WHERE delivery_id=? AND event_type='return_reported'").run(id)],
       ["histórico contraditório", (id) => db.prepare("INSERT INTO delivery_events(delivery_id,event_type) VALUES (?,'recipient_absent')").run(id)],
@@ -1413,16 +1422,16 @@ test("acompanhamento operacional completo de entregas", async (context) => {
     /attempt does not belong to delivery/);
     assert.throws(() => db.prepare(`INSERT INTO delivery_occurrences
       (delivery_id, delivery_attempt_id, type, reported_by_user_id)
-      VALUES (?, ?, 'unknown_type', ?)`).run(first.delivery.id, firstAttempt.id, courier1), /CHECK constraint/);
+      VALUES (?, ?, 'unknown_type', ?)`).run(first.delivery.id, firstAttempt.id, courier1), /CHECK constraint/i);
     assert.throws(() => db.prepare(`INSERT INTO delivery_occurrences
       (delivery_id, delivery_attempt_id, type, reported_by_user_id, analysis_result)
       VALUES (?, ?, 'recipient_absent', ?, 'sem classificação')`)
-      .run(first.delivery.id, firstAttempt.id, courier1), /CHECK constraint/);
+      .run(first.delivery.id, firstAttempt.id, courier1), /CHECK constraint/i);
     assert.throws(() => db.prepare(`INSERT INTO delivery_occurrences
       (delivery_id, delivery_attempt_id, type, reported_by_user_id,
        responsibility, classified_by_user_id, classified_at)
       VALUES (?, ?, 'recipient_absent', ?, 'OUTRO', ?, CURRENT_TIMESTAMP)`)
-      .run(first.delivery.id, firstAttempt.id, courier1, companyUser1), /CHECK constraint/);
+      .run(first.delivery.id, firstAttempt.id, courier1, companyUser1), /CHECK constraint/i);
     assert.equal(storedOccurrences(first.delivery.id).length, 0);
     assert.equal(storedOccurrences(second.delivery.id).length, 0);
     for (const [cookie, item] of [[cookies.courier1, first], [cookies.courier2, second]]) {
@@ -1616,14 +1625,18 @@ test("acompanhamento operacional completo de entregas", async (context) => {
       assert.throws(() => directEntry("refund", "products", "client", 0, `direct:${id}:wrong-attempt`),
         /invalid financial entry kind/);
     } finally { db.exec("ROLLBACK"); }
+    const classificationTrigger = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='delivery_occurrences_classification_final'").get().sql;
+    db.exec("DROP TRIGGER delivery_occurrences_classification_final");
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec("DROP TRIGGER delivery_occurrences_classification_final");
       db.prepare("UPDATE delivery_occurrences SET classified_by_user_id = ? WHERE id = ?")
         .run(companyUser2, occurrence.id);
       assert.throws(() => directEntry("refund", "products", "client", 0, `direct:${id}:foreign-classifier`),
         /invalid financial entry kind/);
-    } finally { db.exec("ROLLBACK"); }
+    } finally {
+      db.exec("ROLLBACK");
+      db.exec(classificationTrigger);
+    }
     assert.equal(db.prepare("SELECT destination_snapshot_json AS snapshot FROM orders WHERE id = ?")
       .get(item.delivery.orderId).snapshot, destination);
     assert.equal((await (await request(`/api/client/orders/confirmed/${item.delivery.orderId}`, {
@@ -1902,10 +1915,10 @@ test("acompanhamento operacional completo de entregas", async (context) => {
     db.prepare("UPDATE deliveries SET courier_id = ?, status = 'returning' WHERE id = ?")
       .run(indexCourier, active);
     assert.throws(() => db.prepare("UPDATE deliveries SET courier_id = ?, status = 'heading_to_pickup' WHERE id = ?")
-      .run(indexCourier, second), /UNIQUE constraint failed/);
+      .run(indexCourier, second), /UNIQUE constraint failed|Duplicate entry/);
     db.prepare("UPDATE deliveries SET status = 'awaiting_return_confirmation' WHERE id = ?").run(active);
     assert.throws(() => db.prepare("UPDATE deliveries SET courier_id = ?, status = 'heading_to_pickup' WHERE id = ?")
-      .run(indexCourier, second), /UNIQUE constraint failed/);
+      .run(indexCourier, second), /UNIQUE constraint failed|Duplicate entry/);
     db.prepare("UPDATE deliveries SET status = 'returned' WHERE id = ?").run(active);
     db.prepare("UPDATE deliveries SET courier_id = ?, status = 'heading_to_pickup' WHERE id = ?")
       .run(indexCourier, second);

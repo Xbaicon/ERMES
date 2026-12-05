@@ -4,7 +4,6 @@ import { evolveOrderCommercialSchema } from "./order-commercial-schema.js";
 import { CANCELLATION_CLOSED_SQL } from "./cancellation-evidence.js";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   checkConfirmationKeyAvailability, encryptConfirmationCode, hashConfirmationCode, hashPassword,
@@ -15,7 +14,7 @@ import {
   EXTERNAL_OBSTRUCTION_CYCLE_SQL, EXTERNAL_OBSTRUCTION_RELEASED_SQL,
 } from "./finance.js";
 import { evolveRevalidationSchema } from "./revalidation-schema.js";
-import { evolveDeliveryTrackingSchema } from "./delivery-tracking-schema.js";
+import { backfillCurrentTrackingPeriods, evolveDeliveryTrackingSchema } from "./delivery-tracking-schema.js";
 import { migrateLegacyInvalidCodeAttempts } from "./delivery-attempts.js";
 import { CLIENT_ADDRESS_CLOSED_SQL } from "./client-address-evidence.js";
 import {
@@ -24,9 +23,27 @@ import {
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const databasePath = process.env.ERMES_DB_PATH || resolve(projectRoot, "data", "ermes.sqlite");
-mkdirSync(dirname(databasePath), { recursive: true });
+const engine = process.env.ERMES_DB_ENGINE || "sqlite";
+if (!["sqlite", "mysql"].includes(engine)) throw new Error("ERMES_DB_ENGINE deve ser sqlite ou mysql.");
+const mysql = engine === "mysql";
+async function openSqlite() {
+  mkdirSync(dirname(databasePath), { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  return new DatabaseSync(databasePath);
+}
 
-export const db = new DatabaseSync(databasePath);
+export const db = mysql ? (await import("./mysql/connection.js")).openMysql() : await openSqlite();
+
+if (mysql) {
+  checkConfirmationKeyAvailability(() => Boolean(
+    db.prepare("SELECT 1 FROM deliveries WHERE confirmation_code_ciphertext IS NOT NULL LIMIT 1").get()
+    || db.prepare("SELECT 1 FROM order_adjustment_validations LIMIT 1").get()
+  ));
+} else {
+  initializeSqlite();
+}
+
+function initializeSqlite() {
 db.function("is_canonical_timestamp", { deterministic: true }, (value) => (
   isCanonicalTimestamp(value) ? 1 : 0
 ));
@@ -799,6 +816,8 @@ try {
   throw error;
 }
 
+}
+
 export function transaction(work) {
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -818,13 +837,19 @@ export function recordCompanyAuditInTransaction(companyId, actorUserId, action, 
     JSON.stringify(details));
 }
 
-transaction(() => evolveOrderCommercialSchema(db));
-transaction(() => backfillFinancialEntries(db));
+if (mysql) {
+  transaction(() => backfillCurrentTrackingPeriods(db));
+  transaction(() => backfillFinancialEntries(db));
+} else {
+  transaction(() => evolveOrderCommercialSchema(db));
+  transaction(() => backfillFinancialEntries(db));
+  evolveClosureSchema(db);
+}
 
 export function seedDevelopmentData() {
-  const exists = db.prepare("SELECT id FROM companies WHERE cnpj = ?").get("00000000000191");
-  if (exists) return;
   transaction(() => {
+    const exists = db.prepare("SELECT id FROM companies WHERE cnpj = ?").get("00000000000191");
+    if (exists) return;
     const company = db.prepare("INSERT INTO companies (name, cnpj, email, phone) VALUES (?, ?, ?, ?)")
       .run("Empresa Demonstrativa", "00000000000191", "empresa@ermes.local", "71999999999");
     const companyId = Number(company.lastInsertRowid);
@@ -838,5 +863,3 @@ export function seedDevelopmentData() {
         companyId, "Kit demonstrativo", "Segundo item da empresa de exemplo.", 4590, 1.25);
   });
 }
-
-evolveClosureSchema(db);
