@@ -5,6 +5,7 @@ import { changeDraftDestination, cancelDraft, listCancelledDraftOrders, getCance
 import { assertBirthDate } from "./validation.js";
 import { decideAdjustment, getAdjustment, proposeAdjustment } from "./order-adjustments.js";
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import packageInfo from "../package.json" with { type: "json" };
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
@@ -120,8 +121,15 @@ function requireCompanyProfile(request, allowedProfiles = ["RESPONSAVEL", "ATEND
   return user;
 }
 
+export function clientIp(request) {
+  const value = process.env.ERMES_HOSTED === "vercel"
+    ? request.headers?.["x-vercel-forwarded-for"] : request.socket?.remoteAddress;
+  const address = typeof value === "string" ? value.trim() : "";
+  return isIP(address) ? address : "unidentified-client";
+}
+
 const freightBinding = (request, resource) => JSON.stringify([resource,
-  resource === "public" ? request.socket.remoteAddress : hashToken(parseCookies(request).ermes_session)]);
+  resource === "public" ? clientIp(request) : hashToken(parseCookies(request).ermes_session)]);
 
 const requireCompanyResponsible = (request) => requireCompanyProfile(request, ["RESPONSAVEL"]);
 
@@ -215,19 +223,19 @@ async function api(request, response, url) {
   }
   const postalLookup = pathname.match(/^\/api\/addresses\/postal\/([^/]+)$/);
   if (request.method === "GET" && postalLookup) {
-    return json(response, 200, { address: await lookupPostalCode(postalLookup[1], { identity: request.socket.remoteAddress }) });
+    return json(response, 200, { address: await lookupPostalCode(postalLookup[1], { identity: clientIp(request) }) });
   }
   if (request.method === "GET" && pathname === "/api/public/freight/companies") {
     return json(response, 200, { available: geoapifyAvailable(), companies: companiesWithFreightOrigin() });
   }
   if (request.method === "POST" && pathname === "/api/public/freight/locations") {
     const { address, selection } = await readJson(request);
-    return json(response, 200, await offerLocations(address, { scope: "public", identity: request.socket.remoteAddress,
+    return json(response, 200, await offerLocations(address, { scope: "public", identity: clientIp(request),
       binding: freightBinding(request, "public"), selection }));
   }
   if (request.method === "POST" && pathname === "/api/public/freight/estimate") {
     const body = await readJson(request);
-    return json(response, 200, await simulateFreight(body, { identity: request.socket.remoteAddress,
+    return json(response, 200, await simulateFreight(body, { identity: clientIp(request),
       binding: freightBinding(request, "public") }));
   }
   if (request.method === "GET" && pathname === "/api/company/freight-location") {

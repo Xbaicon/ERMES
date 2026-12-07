@@ -58,10 +58,11 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
     throw new Error("Unexpected remote request");
   };
   const { db } = await import("./fixtures/database.js");
-  const { startServer, server } = await import("../src/server.js");
+  const { startServer, server, handleRequest, clientIp } = await import("../src/server.js");
   const { hashToken } = await import("../src/security.js");
   const { calculateFreightFromRoute, splitNormalFreight } = await import("../src/freight.js");
   await startServer(0);
+  const oldHosted = process.env.ERMES_HOSTED;
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
     db.close();
@@ -70,7 +71,34 @@ test("frete operacional usa endereço confirmado, rota autoritativa e componente
     if (oldPath === undefined) delete process.env.ERMES_DB_PATH; else process.env.ERMES_DB_PATH = oldPath;
     if (oldKey === undefined) delete process.env.GEOAPIFY_API_KEY; else process.env.GEOAPIFY_API_KEY = oldKey;
     if (oldEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = oldEnv;
+    if (oldHosted === undefined) delete process.env.ERMES_HOSTED; else process.env.ERMES_HOSTED = oldHosted;
   });
+  process.env.ERMES_HOSTED = "vercel";
+  const vercelRequest = (headers = {}) => ({ headers: { host: "test.local", ...headers }, socket: null });
+  assert.equal(clientIp(vercelRequest({ "x-vercel-forwarded-for": "198.51.100.42", "x-forwarded-for": "203.0.113.9" })), "198.51.100.42");
+  assert.equal(clientIp(vercelRequest({ "x-vercel-forwarded-for": "2001:db8::42" })), "2001:db8::42");
+  for (const headers of [{ "x-forwarded-for": "203.0.113.9" }, { "x-vercel-forwarded-for": "not-an-ip" },
+    { "x-vercel-forwarded-for": ["198.51.100.42", "203.0.113.9"] }]) {
+    assert.equal(clientIp(vercelRequest(headers)), "unidentified-client");
+  }
+  const invokeVercel = async (path, method = "GET", body, headers = { "x-vercel-forwarded-for": "198.51.100.42" }) => {
+    const request = { ...vercelRequest(headers), method, url: path,
+      async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(JSON.stringify(body)); } };
+    let status;
+    const response = { setHeader() {}, writeHead(code) { status = code; }, end() {} };
+    await handleRequest(request, response);
+    return status;
+  };
+  assert.equal(await invokeVercel("/api/addresses/postal/01001000"), 200);
+  assert.equal(await invokeVercel("/api/public/freight/locations", "POST", { address: null }), 400);
+  assert.equal(await invokeVercel("/api/public/freight/estimate", "POST", {}), 400);
+  for (let i = 0; i < 9; i++) {
+    assert.equal(await invokeVercel("/api/public/freight/estimate", "POST", {},
+      { "x-forwarded-for": `198.51.100.${i + 1}` }), i === 8 ? 429 : 400);
+  }
+  process.env.ERMES_HOSTED = oldHosted ?? "";
+  assert.equal(clientIp({ socket: { remoteAddress: "::1" }, headers: { "x-vercel-forwarded-for": "198.51.100.42" } }), "::1");
+  assert.equal(clientIp({ socket: null, headers: { "x-forwarded-for": "198.51.100.42" } }), "unidentified-client");
   const insert = (sql, ...args) => Number(db.prepare(sql).run(...args).lastInsertRowid);
   const company = insert("INSERT INTO companies(name,cnpj,email,address_json) VALUES ('Fictícia','12345678900000','f@local.test',?)", JSON.stringify(address));
   db.prepare("INSERT INTO freight_configs(company_id) VALUES (?)").run(company);
