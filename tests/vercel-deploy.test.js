@@ -72,7 +72,5 @@ test("roteamento e empacotamento incluem frontend, worker e DDL", async () => {
   assert.equal(config.buildCommand, "npm run check:vercel");
   assert.equal(config.rewrites[0].destination, "/api/index.js");
   assert.equal(config.functions["api/index.js"].maxDuration, 60);
-  for (const required of ["public/**", "src/mysql/worker.js", "src/mysql/*.sql"]) {
-    assert.ok(config.functions["api/index.js"].includeFiles.includes(required));
-  }
+  assert.equal(config.functions["api/index.js"].includeFiles, "{public/**,src/mysql/**}");
 });

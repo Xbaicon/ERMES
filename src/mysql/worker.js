@@ -9,22 +9,39 @@ let connection;
 let fatalError;
 let transactionOpen = false;
 async function openConnection() {
-  if (connection) {
-    connection.removeAllListeners("error");
-    connection.destroy();
+  let candidate;
+  let candidateError;
+  try {
+    candidate = await mysql.createConnection(mysqlConnectionOptions());
+    candidate.on("error", error => {
+      if (connection === candidate) fatalError = error;
+      else candidateError = error;
+    });
+    await candidate.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin");
+    await candidate.query("SET SESSION sql_mode=CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'PIPES_AS_CONCAT', 'STRICT_ALL_TABLES')");
+    await candidate.query("SET time_zone='+00:00'");
+    await candidate.query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    if (process.env.ERMES_HOSTED === "vercel") {
+      const [[tls]] = await candidate.query("SHOW STATUS LIKE 'Ssl_cipher'");
+      if (!tls?.Value) throw new Error("Conexão MySQL hospedada sem TLS.");
+      await verifySchema(candidate);
+    } else await initializeSchema(candidate);
+    if (candidateError) throw candidateError;
+    const previous = connection;
+    connection = candidate;
+    fatalError = undefined;
+    if (previous) {
+      previous.removeAllListeners("error");
+      previous.destroy();
+    }
+  } catch (error) {
+    if (candidate) {
+      candidate.removeAllListeners("error");
+      candidate.destroy();
+    }
+    fatalError = error;
+    throw error;
   }
-  connection = await mysql.createConnection(mysqlConnectionOptions());
-  fatalError = undefined;
-  connection.on("error", error => { fatalError = error; });
-  await connection.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin");
-  await connection.query("SET SESSION sql_mode=CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'PIPES_AS_CONCAT', 'STRICT_ALL_TABLES')");
-  await connection.query("SET time_zone='+00:00'");
-  await connection.query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
-  if (process.env.ERMES_HOSTED === "vercel") {
-    const [[tls]] = await connection.query("SHOW STATUS LIKE 'Ssl_cipher'");
-    if (!tls?.Value) throw new Error("Conexão MySQL hospedada sem TLS.");
-    await verifySchema(connection);
-  } else await initializeSchema(connection);
 }
 async function query(statement, params) {
   if (!params.length) return connection.query(statement);
