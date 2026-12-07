@@ -733,3 +733,18 @@ conta de demonstração tem privilégios no banco local para instalar o esquema.
 A aplicação usa o usuário `ermes`. A
 regressão cria bancos exclusivos e os descarta ao final. A inicialização com
 SQLite e suas migrações históricas seguem disponíveis para regressão.
+
+## Execução hospedada na Vercel
+
+`api/index.js` reutiliza o handler HTTP existente sem abrir listener. O modo
+hospedado exige MySQL externo por TLS com certificado e identidade verificados,
+`NODE_ENV=production` e `ERMES_CONFIRMATION_CODE_KEY` persistente nas variáveis
+do ambiente. O Worker continua sendo o dono da conexão e o bloqueio InnoDB
+continua serializando transações, inclusive revogação de sessões. A função
+verifica checksum e objetos essenciais do esquema em modo somente leitura;
+`infra/mysql/install-external.mjs` é executado separadamente por administrador
+para instalar o esquema. A função não instala, migra nem repara tabelas.
+Conexão ociosa encerrada pode ser reaberta na operação seguinte; a operação que
+falhou não é repetida automaticamente, pois o resultado do COMMIT pode ser
+ambíguo. Os limites de conexões, cold start e duração devem ser aferidos no
+provedor escolhido. Procedimento: [VERCEL_DEPLOY.md](VERCEL_DEPLOY.md).

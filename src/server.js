@@ -859,7 +859,7 @@ async function serveStatic(response, pathname) {
   }
 }
 
-const server = createServer(async (request, response) => {
+export async function handleRequest(request, response) {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("X-Frame-Options", "DENY");
   response.setHeader("Referrer-Policy", "same-origin");
@@ -888,7 +888,9 @@ const server = createServer(async (request, response) => {
           : error.message || "Erro interno.";
     json(response, status, { error: message });
   }
-});
+}
+
+const server = createServer(handleRequest);
 
 export function startServer(listenPort = port) {
   return new Promise((resolveStart, rejectStart) => {

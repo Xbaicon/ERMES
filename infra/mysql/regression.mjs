@@ -17,6 +17,7 @@ const files = process.argv.slice(2).length ? process.argv.slice(2) : [
   ...(await readdir(new URL("../../tests/", import.meta.url))).filter(
     name => name.endsWith(".api.test.js") || extra.includes(name)).sort().map(name => `tests/${name}`),
   "infra/mysql/corrections.mjs",
+  "infra/mysql/vercel-check.mjs",
 ];
 const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0 };
 async function runSuite(file) {

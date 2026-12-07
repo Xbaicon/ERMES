@@ -11,7 +11,8 @@ export function openMysql() {
   let closed = false;
   function command(method, sql, params = []) {
     if (closed) throw new Error("Conexão MySQL encerrada.");
-    const deadline = performance.now() + 90000;
+    const commandTimeout = process.env.ERMES_HOSTED === "vercel" ? 50000 : 90000;
+    const deadline = performance.now() + commandTimeout;
     function timeout() {
       closed = true;
       port1.close();
@@ -20,7 +21,7 @@ export function openMysql() {
     }
     Atomics.store(signal, 0, 0);
     port1.postMessage({ method, sql, params });
-    if (Atomics.wait(signal, 0, 0, 90000) === "timed-out") timeout();
+    if (Atomics.wait(signal, 0, 0, commandTimeout) === "timed-out") timeout();
     let received = receiveMessageOnPort(port1);
     while (!received) {
       const remaining = deadline - performance.now();

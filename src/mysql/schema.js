@@ -1,10 +1,28 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
+async function schemaFiles() {
+  return Promise.all(["tables.sql", "indexes.sql", "triggers.sql", "functions.sql"].map(
+    name => readFile(new URL(name, import.meta.url), "utf8")));
+}
+
+export async function verifySchema(connection) {
+  const files = await schemaFiles();
+  const checksum = createHash("sha256").update(files.join("\n")).digest("hex");
+  const [[database]] = await connection.query("SELECT DATABASE() AS name, @@collation_database AS collation, VERSION() AS version");
+  if (!database.name || database.collation !== "utf8mb4_0900_bin" || !/^8\.4\./.test(database.version)) {
+    throw new Error("O ERMES requer banco MySQL 8.4 exclusivo com utf8mb4_0900_bin.");
+  }
+  const [rows] = await connection.query("SELECT checksum, ready FROM ermes_schema WHERE id=1");
+  if (rows.length !== 1 || rows[0].ready !== 1 || rows[0].checksum !== checksum) {
+    throw new Error("Esquema MySQL ausente, incompleto ou incompatível; execute a instalação separada.");
+  }
+  await verifyInstalledObjects(connection, files);
+}
+
 // O DDL do MySQL faz commit implícito. Registre cada objeto e retome após falha.
 export async function initializeSchema(connection) {
-  const files = await Promise.all(["tables.sql", "indexes.sql", "triggers.sql", "functions.sql"].map(
-    name => readFile(new URL(name, import.meta.url), "utf8")));
+  const files = await schemaFiles();
   const checksum = createHash("sha256").update(files.join("\n")).digest("hex");
   const [[database]] = await connection.query("SELECT DATABASE() AS name, @@collation_database AS collation");
   if (database.collation !== "utf8mb4_0900_bin") throw new Error("O banco requer utf8mb4_0900_bin.");

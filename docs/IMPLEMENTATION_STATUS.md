@@ -373,3 +373,12 @@ condicionais, chaves estrangeiras, validação de evidências e de valores finan
 O banco local parte de dados de demonstração. A suíte `npm run test:mysql` verifica
 a API e a persistência em bases descartáveis por arquivo de teste. Os registros
 anteriores sobre homologação física e provedores reais continuam aplicáveis.
+
+## Adaptação de hospedagem em revisão
+
+A branch `infra/vercel-deploy` prepara a entrada Node.js da Vercel, TLS com
+verificação de certificado para MySQL externo e instalação administrativa
+separada da execução hospedada. A documentação de configuração está em
+`VERCEL_DEPLOY.md`. O código ainda não foi publicado nem validado na Vercel ou
+em um provedor MySQL externo real. DT-006, MEL-014, MEL-016 e a homologação
+prática pendente da MEL-019 permanecem registradas.

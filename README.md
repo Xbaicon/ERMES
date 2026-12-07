@@ -83,6 +83,7 @@ O ViaCEP preenche o endereço pelo CEP. O Geoapify ajuda a confirmar a localiza�
 
 ## Onde continuar
 
+- Para preparar a hospedagem acadêmica com MySQL externo e Vercel, siga o [roteiro de publicação](docs/VERCEL_DEPLOY.md). A instalação do esquema externo é uma etapa separada do runtime hospedado.
 - Para entender as rotas, permissões e contratos da API, consulte a [documentação da API](docs/API.md).
 - Para saber o que já foi integrado nas baselines 0.2 e 0.3 e o que ainda exige homologação, consulte o [estado da implementação](docs/IMPLEMENTATION_STATUS.md) e as [pendências técnicas](docs/TECHNICAL_DEBT.md).
 - Para trabalhar com o Codex, abra a pasta inteira do projeto no editor. As instruções da equipe e as referências das baselines estão em [AGENTS.md](AGENTS.md).

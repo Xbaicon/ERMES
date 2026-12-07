@@ -55,6 +55,9 @@ function confirmationKeyPath() {
 // Ler a chave existente não cria um substituto quando há dados dependentes dela.
 export function checkConfirmationKeyAvailability(hasProtectedData) {
   protectedDataCheck = hasProtectedData;
+  if (process.env.ERMES_HOSTED === "vercel" && !process.env.ERMES_CONFIRMATION_CODE_KEY) {
+    throw new Error("ERMES_CONFIRMATION_CODE_KEY é obrigatória no ambiente hospedado.");
+  }
   if (process.env.ERMES_CONFIRMATION_CODE_KEY) {
     const configured = Buffer.from(process.env.ERMES_CONFIRMATION_CODE_KEY, "base64url");
     if (configured.length !== 32) throw new Error("ERMES_CONFIRMATION_CODE_KEY deve conter 32 bytes em base64url.");

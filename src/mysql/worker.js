@@ -1,11 +1,31 @@
 import { workerData } from "node:worker_threads";
 import mysql from "mysql2/promise";
-import { initializeSchema } from "./schema.js";
+import { initializeSchema, verifySchema } from "./schema.js";
+import { mysqlConnectionOptions } from "./config.js";
 import { mysqlQuery } from "./dialect.js";
 
 const { port, signal } = workerData;
 let connection;
 let fatalError;
+let transactionOpen = false;
+async function openConnection() {
+  if (connection) {
+    connection.removeAllListeners("error");
+    connection.destroy();
+  }
+  connection = await mysql.createConnection(mysqlConnectionOptions());
+  fatalError = undefined;
+  connection.on("error", error => { fatalError = error; });
+  await connection.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin");
+  await connection.query("SET SESSION sql_mode=CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'PIPES_AS_CONCAT', 'STRICT_ALL_TABLES')");
+  await connection.query("SET time_zone='+00:00'");
+  await connection.query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
+  if (process.env.ERMES_HOSTED === "vercel") {
+    const [[tls]] = await connection.query("SHOW STATUS LIKE 'Ssl_cipher'");
+    if (!tls?.Value) throw new Error("Conexão MySQL hospedada sem TLS.");
+    await verifySchema(connection);
+  } else await initializeSchema(connection);
+}
 async function query(statement, params) {
   if (!params.length) return connection.query(statement);
   try {
@@ -19,37 +39,30 @@ async function query(statement, params) {
 }
 
 async function execute({ method, sql, params }) {
-  if (fatalError) throw fatalError;
   if (method === "open") {
-    connection = await mysql.createConnection({
-      host: process.env.ERMES_MYSQL_HOST || "127.0.0.1",
-      port: Number(process.env.ERMES_MYSQL_PORT || 3307),
-      user: process.env.ERMES_MYSQL_USER || "ermes",
-      database: process.env.ERMES_MYSQL_DATABASE || "ermes_demo",
-      password: process.env.MYSQL_PASSWORD,
-      dateStrings: true, decimalNumbers: true, supportBigNumbers: true,
-      charset: "utf8mb4", timezone: "Z",
-    });
-    connection.on("error", error => { fatalError = error; });
-    await connection.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin");
-    await connection.query("SET SESSION sql_mode=CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'PIPES_AS_CONCAT', 'STRICT_ALL_TABLES')");
-    await connection.query("SET time_zone='+00:00'");
-    await connection.query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await initializeSchema(connection);
+    await openConnection();
     return;
   }
+  if (fatalError && !transactionOpen && method !== "close") await openConnection();
+  if (fatalError) throw fatalError;
   if (method === "close") return connection.end();
   if (sql === "BEGIN IMMEDIATE") {
     await connection.beginTransaction();
+    transactionOpen = true;
     try {
       await connection.query("SELECT id FROM ermes_schema WHERE id=1 FOR UPDATE");
     } catch (error) {
       await connection.rollback();
+      transactionOpen = false;
       throw error;
     }
     return;
   }
-  if (method === "exec") { await connection.query(sql); return; }
+  if (method === "exec") {
+    await connection.query(sql);
+    if (sql === "COMMIT" || sql === "ROLLBACK") transactionOpen = false;
+    return;
+  }
   // MySQL tentaria executar gatilhos UPDATE mesmo num upsert sem mudanças.
   // Ignore exclusivamente a colisão da chave especificada pelo comando original.
   const conflict = /\s+ON CONFLICT\(([\w, ]+)\) DO NOTHING\s*$/i.exec(sql);
@@ -58,6 +71,7 @@ async function execute({ method, sql, params }) {
   try {
     [rows] = await query(statement, params);
   } catch (error) {
+    if (["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "EPIPE"].includes(error.code)) fatalError = error;
     if (conflict && error.code === "ER_DUP_ENTRY") {
       const fields = conflict[1].split(",").map(column => column.trim()).join(",");
       const expected = { idempotency_key: "idempotency_key", "order_id,quote_generation": "PRIMARY",
@@ -76,6 +90,9 @@ port.on("message", async request => {
   try {
     response = { value: await execute(request) };
   } catch (error) {
+    if (error.fatal || ["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "EPIPE"].includes(error.code)) {
+      fatalError = error;
+    }
     response = { error: { message: error.message, code: error.code, errno: error.errno } };
   }
   port.postMessage(response);
